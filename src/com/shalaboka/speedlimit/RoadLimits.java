@@ -18,6 +18,10 @@ final class RoadLimits {
     // Nobody drives a side street at this speed: prefer the highway running beside it.
     private static final int FAST_KMH = 65;
     private static final double MINOR_ROAD_PENALTY_M = 20;
+    // A ramp beside the road must be clearly closer before the sign changes, or it flickers at every exit.
+    private static final double CHANGE_PENALTY_M = 7;
+
+    private static final double REJECTED = 1e9;
 
     private final ByteBuffer data;
     private final int west, south, cols, rows, segments;
@@ -37,11 +41,11 @@ final class RoadLimits {
     }
 
     /** Limit in km/h, or {@link #UNKNOWN} when off-road or on a road without a mapped limit. */
-    int find(double lat, double lon, float bearing, float speedKmh) {
+    int find(double lat, double lon, float bearing, float speedKmh, int shown) {
         double x = lon * 1e5, y = lat * 1e5;
         double east = Math.cos(Math.toRadians(lat)) * METRES_PER_UNIT;
         int margin = (int) (MAX_DISTANCE_M / east) + 1;
-        double best = Double.MAX_VALUE;
+        double best = REJECTED;
         int limit = UNKNOWN;
         for (int row = cell(y - margin, south); row <= cell(y + margin, south); row++) {
             for (int col = cell(x - margin, west); col <= cell(x + margin, west); col++) {
@@ -50,10 +54,11 @@ final class RoadLimits {
                 double px = x - west - col * (double) CELL, py = y - south - row * (double) CELL;
                 for (int i = data.getInt(index), end = data.getInt(index + 4); i < end; i++) {
                     int at = segments + i * SEGMENT;
-                    double score = score(at, px, py, east, bearing, speedKmh);
+                    int here = data.get(at + 8) & 0xFF;
+                    double score = score(at, px, py, east, bearing, speedKmh) + (here == shown ? 0 : CHANGE_PENALTY_M);
                     if (score < best) {
                         best = score;
-                        limit = data.get(at + 8) & 0xFF;
+                        limit = here;
                     }
                 }
             }
@@ -67,13 +72,13 @@ final class RoadLimits {
         double dx = bx - ax, dy = by - ay, length2 = dx * dx + dy * dy;
         double t = length2 == 0 ? 0 : Math.max(0, Math.min(1, -(ax * dx + ay * dy) / length2));
         double distance = Math.hypot(ax + t * dx, ay + t * dy);
-        if (distance > MAX_DISTANCE_M) return Double.MAX_VALUE;
+        if (distance > MAX_DISTANCE_M) return REJECTED;
 
         int flags = data.get(at + 9);
         double angle = Math.abs(Math.toDegrees(Math.atan2(dx, dy)) - bearing) % 360;
         if (angle > 180) angle = 360 - angle;
         if ((flags & 1) == 0 && angle > 90) angle = 180 - angle;
-        if (angle > MAX_ANGLE) return Double.MAX_VALUE;
+        if (angle > MAX_ANGLE) return REJECTED;
 
         boolean minor = (flags & 2) != 0;
         return distance + angle * METRES_PER_DEGREE_OFF + (minor && speedKmh > FAST_KMH ? MINOR_ROAD_PENALTY_M : 0);

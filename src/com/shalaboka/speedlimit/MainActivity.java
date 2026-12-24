@@ -28,6 +28,7 @@ import java.io.IOException;
 public final class MainActivity extends Activity {
     private static final long REFRESH_MS = 1_000;
     private static final int WIDE_DP = 700;
+    private static final String OFFLINE = "Could not update. Check that the screen has internet.";
     /** In the order of SignView's shape constants. */
     private static final String[] SHAPES = {"Below", "Beside", "One circle"};
 
@@ -48,6 +49,7 @@ public final class MainActivity extends Activity {
     private TextView roadsButton;
     private TextView appText;
     private TextView appButton;
+    private TextView logButton;
     private Updater.AppUpdate found;
     private final Runnable tick = new Runnable() {
         @Override public void run() {
@@ -99,6 +101,7 @@ public final class MainActivity extends Activity {
         buildSetup(right);
         buildLook(right);
         buildUpdates(right);
+        buildLog(right);
         buildAbout(right);
 
         int gap = ui.dp(16);
@@ -238,6 +241,22 @@ public final class MainActivity extends Activity {
         return row;
     }
 
+    private void buildLog(LinearLayout column) {
+        LinearLayout card = ui.card(column, "Drive log");
+        ui.toggle(card, "Record my drives", "To find roads with a wrong limit. Stays on this screen until you share it.",
+                prefs().getBoolean(DriveLog.KEY_ON, false),
+                (box, on) -> prefs().edit().putBoolean(DriveLog.KEY_ON, on).apply());
+        card.addView(ui.text("Wrong limit? Tap the sign twice there: it hides, comes back, and the place is marked.",
+                13, Ui.MUTED), ui.below(4));
+        LinearLayout row = ui.row();
+        logButton = ui.button("Save and share", false, v -> shareLog());
+        ui.share(row, logButton, ui.button("Delete the log", false, v -> {
+            DriveLog.delete(this);
+            toast("Drive log deleted");
+        }));
+        card.addView(row, ui.below(10));
+    }
+
     private void buildAbout(LinearLayout column) {
         column.addView(ui.text("Tap the sign over CarPlay to hide it and tap the dot to bring it back. Press and hold "
                 + "it to add or remove your speed.\n\nLimits come from a map and can be missing or out of date. The road "
@@ -340,7 +359,8 @@ public final class MainActivity extends Activity {
 
     private interface Done<T> { void with(T result); }
 
-    private <T> void inBackground(TextView button, String busy, boolean loud, Work<T> work, Done<T> done) {
+    /** {@code failure} is shown when it goes wrong; null keeps quiet. */
+    private <T> void inBackground(TextView button, String busy, String failure, Work<T> work, Done<T> done) {
         CharSequence label = button.getText();
         button.setText(busy);
         button.setEnabled(false);
@@ -349,10 +369,10 @@ public final class MainActivity extends Activity {
                 T result = work.run();
                 runOnUiThread(() -> { restore(button, label); done.with(result); });
             } catch (IOException | RuntimeException error) {
-                Log.w("SpeedLimit", "Update failed", error);
+                Log.w("SpeedLimit", "Failed: " + busy, error);
                 runOnUiThread(() -> {
                     restore(button, label);
-                    if (loud) toast("Could not update. Check that the screen has internet.");
+                    if (failure != null) toast(failure);
                 });
             }
         }, "update").start();
@@ -363,15 +383,27 @@ public final class MainActivity extends Activity {
         button.setEnabled(true);
     }
 
+    private void shareLog() {
+        if (DriveLog.isEmpty(this)) {
+            toast("Nothing recorded yet");
+            return;
+        }
+        inBackground(logButton, "Saving…", "Could not save the log", () -> DriveLog.export(this), file -> {
+            toast("Saved in Download/SpeedLimit");
+            startActivity(Intent.createChooser(new Intent(Intent.ACTION_SEND).setType("text/csv")
+                    .putExtra(Intent.EXTRA_STREAM, file).addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION), "Share the drive log"));
+        });
+    }
+
     private void updateRoads() {
-        inBackground(roadsButton, "Updating…", true, updater::updateRoads, newer -> {
+        inBackground(roadsButton, "Updating…", OFFLINE, updater::updateRoads, newer -> {
             roadsText.setText("Map of " + RoadFile.date(this) + (newer ? ", just updated" : ", already the newest"));
             if (newer && SpeedService.get() != null) SpeedService.get().loadRoads();
         });
     }
 
     private void checkApp(boolean loud) {
-        inBackground(appButton, "Checking…", loud, updater::findApp, update -> {
+        inBackground(appButton, "Checking…", loud ? OFFLINE : null, updater::findApp, update -> {
             found = update;
             showApp();
             if (update == null && loud) appText.setText(versionName() + ", already the newest");
@@ -395,7 +427,7 @@ public final class MainActivity extends Activity {
             return;
         }
         Updater.AppUpdate update = found;
-        inBackground(appButton, "Downloading…", true, () -> { updater.installApp(update); return true; }, ok -> { });
+        inBackground(appButton, "Downloading…", OFFLINE, () -> { updater.installApp(update); return true; }, ok -> { });
     }
 
     /** Android answers an install here: first to ask the driver, then with the result. */

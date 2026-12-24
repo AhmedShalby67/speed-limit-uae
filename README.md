@@ -24,6 +24,8 @@ with the split screen needs a DiPlay that reports the layout: broadcast `com.sha
 ## Privacy
 
 Your position never leaves the head unit. The app goes online only to this repository, for new limits and versions.
+**Record my drives** is off until you turn it on; the log stays on the head unit until you share it. Before posting one in an
+issue, know that it shows where you drove.
 The accessibility service learns which screen is open, not what is on it (`canRetrieveWindowContent` is off).
 
 ## Speed limits
@@ -32,6 +34,7 @@ The accessibility service learns which screen is open, not what is on it (`canRe
 [OpenStreetMap](https://www.openstreetmap.org/copyright), plus [corrections](data/corrections.json) for officially
 announced changes that are not on the map yet. A correction needs an official or press source, and stops by itself once
 the map is updated. Wrong limit? [Open an issue](../../issues) with the road and what its sign says.
+`tools/read_log.py` explains a drive log: each road, the limit shown, and the places marked by tapping the sign.
 
 ## Build
 

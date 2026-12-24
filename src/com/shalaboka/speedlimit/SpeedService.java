@@ -65,6 +65,7 @@ public final class SpeedService extends AccessibilityService implements Location
     private final Runnable hide = () -> { if (sign != null) sign.setVisibility(View.GONE); };
     private final Runnable endPreview = this::endPreview;
     private volatile RoadLimits roads;
+    private DriveLog log;
     // ponytail: assumed true until the first screen change, so a restart mid-drive still shows the sign.
     private boolean carPlayInFront = true;
     private boolean split;
@@ -86,6 +87,7 @@ public final class SpeedService extends AccessibilityService implements Location
     @Override
     protected void onServiceConnected() {
         instance = this;
+        if (log == null) log = new DriveLog(this);
         startForeground(1, serviceNotification());
         if (sign == null) {
             sign = new SignView(this);
@@ -158,8 +160,9 @@ public final class SpeedService extends AccessibilityService implements Location
         if (kmh >= MOVING_KMH) {
             lastMoving = now;
             if (roads != null && fix.hasBearing()) {
-                settleLimit(roads.find(fix.getLatitude(), fix.getLongitude(), fix.getBearing(), kmh));
+                settleLimit(roads.find(fix.getLatitude(), fix.getLongitude(), fix.getBearing(), kmh, shownLimit));
             }
+            log.drive(fix, shownLimit);
         }
         if (now < previewUntil) return;
         boolean moving = lastMoving != 0 && now - lastMoving < STOPPED_HIDE_MS;
@@ -266,6 +269,7 @@ public final class SpeedService extends AccessibilityService implements Location
             grabY = event.getRawY();
         } else if (event.getAction() == MotionEvent.ACTION_UP && Math.hypot(event.getRawX() - grabX,
                 event.getRawY() - grabY) < view.getWidth() / 2f) {
+            log.tap(shownLimit);
             boolean minimized = prefs().getBoolean(Placement.KEY_MINIMIZED, false);
             if (!minimized && event.getEventTime() - event.getDownTime() >= LONG_PRESS_MS) {
                 prefs().edit().putBoolean(Placement.KEY_SHOW_SPEED, !Placement.showsSpeed(prefs())).apply();
