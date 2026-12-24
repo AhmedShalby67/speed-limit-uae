@@ -47,12 +47,20 @@ public final class SpeedService extends AccessibilityService implements Location
     private static final String CHANNEL_SERVICE = "speed", CHANNEL_UPDATES = "updates";
     private static final String DIPLAY_PACKAGE = "com.shihab.diplay";
     private static final String CARPLAY_SCREEN = "CarPlayHostActivity";
-    /** Sent by the patched DiPlay, which can see whether CarPlay shows one app or the split screen. */
+    /**
+     * Sent by the patched DiPlay, which can see the CarPlay picture, at every change and every few seconds:
+     * "split" (one app or the split screen), "maps" (Google's speed is on screen), "front" (false as DiPlay's
+     * CarPlay screen closes) and "seen" (what it measured, for the log). Each is left out when unknown.
+     */
     private static final String ACTION_LAYOUT = "com.shalaboka.speedlimit.LAYOUT";
     private static final long LAYOUT_KNOWN_MS = 60_000;
+    /** Without news for this long, the last word on the map no longer counts. */
+    private static final long MAPS_KNOWN_MS = 15_000;
     static final float MOVING_KMH = 5;
-    private static final long STOPPED_HIDE_MS = 15_000;
-    private static final long FIX_LOST_MS = 5_000;
+    /** Longer than any red light. */
+    private static final long PARKED_MS = 5 * 60_000;
+    /** An old speed is wrong within seconds; the limit of the road stays right through a tunnel. */
+    private static final long SPEED_LOST_MS = 5_000, LIMIT_LOST_MS = 60_000;
     private static final long PREVIEW_MS = 20_000;
     private static final int FIXES_TO_SWITCH = 2;
     private static final long LONG_PRESS_MS = 600;
@@ -62,15 +70,19 @@ public final class SpeedService extends AccessibilityService implements Location
 
     private final Handler main = new Handler(Looper.getMainLooper());
     private SignView sign;
-    private final Runnable hide = () -> { if (sign != null) sign.setVisibility(View.GONE); };
+    private final Runnable showOrHide = this::showOrHide;
     private final Runnable endPreview = this::endPreview;
     private volatile RoadLimits roads;
     private volatile boolean roadsFailed;
     private DriveLog log;
     // ponytail: assumed true until the first screen change, so a restart mid-drive still shows the sign.
     private boolean carPlayInFront = true;
+    private String frontScreen = "";
     private boolean split;
+    private boolean mapsOnScreen = true;
     private long lastLayout;
+    private long lastMaps;
+    private String shownAs = "";
     private long lastMoving;
     private long lastFix;
     private long previewUntil;
@@ -94,12 +106,14 @@ public final class SpeedService extends AccessibilityService implements Location
         if (sign == null) {
             sign = new SignView(this);
             sign.setVisibility(View.GONE);
+            sign.setShowsEmpty(true); // a dash, so an unmapped road does not look like a sign that stopped working
             sign.setOnTouchListener(this::touch);
             sign.setMinimized(prefs().getBoolean(Placement.KEY_MINIMIZED, false));
             getSystemService(WindowManager.class).addView(sign, layout());
             registerReceiver(layoutReceiver, new IntentFilter(ACTION_LAYOUT));
             getSystemService(ConnectivityManager.class).registerDefaultNetworkCallback(online);
             loadRoads();
+            log.event("start");
         }
         startGps();
     }
@@ -138,7 +152,8 @@ public final class SpeedService extends AccessibilityService implements Location
             return;
         }
         carPlayInFront = pkg.startsWith(DIPLAY_PACKAGE) && screen.endsWith(CARPLAY_SCREEN);
-        if (!carPlayInFront && SystemClock.elapsedRealtime() > previewUntil) hide.run();
+        frontScreen = pkg;
+        showOrHide();
     }
 
     // ---- speed and limit
@@ -167,18 +182,34 @@ public final class SpeedService extends AccessibilityService implements Location
             }
             log.drive(fix, shownLimit);
         }
-        if (now < previewUntil) return;
-        boolean moving = lastMoving != 0 && now - lastMoving < STOPPED_HIDE_MS;
-        if (!carPlayInFront || !moving || sign == null) {
-            hide.run();
-            return;
-        }
+        if (sign == null || now < previewUntil) return;
         sign.setNight(Sun.isDown(fix.getLatitude(), fix.getLongitude(), fix.getTime()));
-        sign.set(Math.round(kmh), shownLimit);
-        sign.setVisibility(sign.hasContent() ? View.VISIBLE : View.GONE);
-        // A tunnel or a lost signal must not leave an old speed on screen.
-        main.removeCallbacks(hide);
-        main.postDelayed(hide, FIX_LOST_MS);
+        sign.set(speedNow, shownLimit);
+        showOrHide();
+    }
+
+    /** The one place that decides whether the sign is on screen; the log keeps every change and its reason. */
+    private void showOrHide() {
+        long now = SystemClock.elapsedRealtime();
+        if (sign == null || now < previewUntil) return;
+        long lost = Placement.showsSpeed(prefs()) ? SPEED_LOST_MS : LIMIT_LOST_MS;
+        String reason = hiddenBecause(now, lost);
+        sign.setVisibility(reason == null && sign.hasContent() ? View.VISIBLE : View.GONE);
+        String as = reason == null ? "show" : "hide " + reason;
+        if (!as.equals(shownAs)) log.event(as);
+        shownAs = as;
+        main.removeCallbacks(showOrHide);
+        if (reason == null) main.postDelayed(showOrHide, Math.max(0, lastFix + lost - now) + 1);
+    }
+
+    /** Null while the sign belongs on screen. */
+    private String hiddenBecause(long now, long lost) {
+        boolean seesMaps = lastMaps != 0 && now - lastMaps < MAPS_KNOWN_MS;
+        if (!carPlayInFront) return "other-screen " + frontScreen;
+        if (seesMaps && !mapsOnScreen && prefs().getBoolean(Placement.KEY_ONLY_MAPS, true)) return "no-map";
+        if (lastMoving == 0) return "not-moved-yet";
+        if (!(seesMaps && mapsOnScreen) && now - lastMoving >= PARKED_MS) return "parked";
+        return now - lastFix > lost ? "no-gps" : null;
     }
 
     /** One stray fix at a junction must not flip the sign. */
@@ -205,11 +236,25 @@ public final class SpeedService extends AccessibilityService implements Location
     private final BroadcastReceiver layoutReceiver = new BroadcastReceiver() {
         @Override
         public void onReceive(Context context, Intent intent) {
-            boolean now = intent.getBooleanExtra("split", false);
-            lastLayout = SystemClock.elapsedRealtime();
-            if (now == split) return;
-            split = now;
-            refresh();
+            // DiPlay only speaks while its CarPlay screen is open, so this also puts right a missed screen change.
+            carPlayInFront = intent.getBooleanExtra("front", true);
+            frontScreen = carPlayInFront ? "" : "diplay-closed";
+            if (intent.hasExtra("maps")) {
+                mapsOnScreen = intent.getBooleanExtra("maps", true);
+                lastMaps = SystemClock.elapsedRealtime();
+            }
+            if (intent.hasExtra("split")) {
+                lastLayout = SystemClock.elapsedRealtime();
+                boolean now = intent.getBooleanExtra("split", false);
+                if (now != split) {
+                    split = now;
+                    refresh();
+                    log.event(split ? "split" : "full");
+                }
+            }
+            String seen = intent.getStringExtra("seen");
+            if (seen != null) log.event("seen " + seen);
+            showOrHide();
         }
     };
 
@@ -239,6 +284,7 @@ public final class SpeedService extends AccessibilityService implements Location
         if (sign == null) return;
         apply(layout());
         if (SystemClock.elapsedRealtime() >= previewUntil) sign.setMinimized(prefs().getBoolean(Placement.KEY_MINIMIZED, false));
+        showOrHide();
     }
 
     private void apply(WindowManager.LayoutParams params) {
@@ -257,7 +303,6 @@ public final class SpeedService extends AccessibilityService implements Location
 
     private void keepPreview() {
         previewUntil = SystemClock.elapsedRealtime() + PREVIEW_MS;
-        main.removeCallbacks(hide);
         main.removeCallbacks(endPreview);
         main.postDelayed(endPreview, PREVIEW_MS);
     }
@@ -265,8 +310,9 @@ public final class SpeedService extends AccessibilityService implements Location
     private void endPreview() {
         previewUntil = 0;
         if (sign == null) return;
-        hide.run();
         sign.setMinimized(prefs().getBoolean(Placement.KEY_MINIMIZED, false));
+        sign.set(speedNow, shownLimit);
+        showOrHide();
     }
 
     /** A tap hides or brings back the sign, a long press adds or removes the speed; a preview is dragged instead. */
@@ -286,7 +332,7 @@ public final class SpeedService extends AccessibilityService implements Location
                 prefs().edit().putBoolean(Placement.KEY_MINIMIZED, !minimized).apply();
                 sign.setMinimized(!minimized);
             }
-            if (!sign.hasContent()) hide.run();
+            showOrHide();
         }
         return true;
     }

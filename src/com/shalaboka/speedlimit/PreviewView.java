@@ -122,7 +122,7 @@ final class PreviewView extends ViewGroup {
         box(canvas, new RectF(6, 8, 79, 712), 20, split ? Color.rgb(13, 14, 36) : Color.rgb(104, 100, 94));
         int[] apps = {Color.WHITE, Color.rgb(228, 60, 52), Color.rgb(60, 205, 80), Color.rgb(142, 146, 152)};
         for (int i = 0; i < apps.length; i++) box(canvas, new RectF(19, 247 + i * 60, 66, 294 + i * 60), 11, apps[i]);
-        googleSpeed(canvas, split ? 824 : 1233, split ? 55 : 47);
+        googleSpeed(canvas, Placement.GOOGLE_X[split ? 1 : 0], Placement.GOOGLE_Y[split ? 1 : 0]);
         canvas.restore();
     }
 
@@ -135,7 +135,7 @@ final class PreviewView extends ViewGroup {
     }
 
     private void googleSpeed(Canvas canvas, float x, float y) {
-        disc(canvas, x, y, 34.5f, Color.rgb(22, 22, 22));
+        disc(canvas, x, y, Placement.GOOGLE_ACROSS / 2f, Color.rgb(22, 22, 22));
         paint.setColor(Color.WHITE);
         paint.setTypeface(Typeface.DEFAULT_BOLD);
         paint.setTextSize(28);

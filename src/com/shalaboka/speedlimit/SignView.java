@@ -16,6 +16,9 @@ final class SignView extends View {
     static final int DIAL = 2;
     static final int LIMIT_ONLY = 3;
 
+    /** The red ring's width as a share of the sign's window; the rest is the thin edge and its shadow. */
+    static final float RED_ACROSS = 0.9f;
+
     private static final int RED = Color.rgb(211, 47, 47);
     private static final int BLACK = Color.rgb(18, 18, 18);
     private static final int NIGHT_FACE = Color.rgb(27, 29, 34), NIGHT_EDGE = Color.rgb(90, 93, 100);
@@ -94,7 +97,7 @@ final class SignView extends View {
 
     /** False when nothing would be drawn, so the window must not catch touches either. */
     boolean hasContent() {
-        return minimized || style != LIMIT_ONLY || limit != RoadLimits.UNKNOWN;
+        return minimized || showsEmpty || style != LIMIT_ONLY || limit != RoadLimits.UNKNOWN;
     }
 
     void set(int speedKmh, int limitKmh) {
@@ -139,7 +142,7 @@ final class SignView extends View {
         paint.setShadowLayer(size * 0.025f, 0, size * 0.008f, SHADOW);
         circle(canvas, x, y, size * 0.475f, dark ? NIGHT_EDGE : Color.WHITE);
         paint.clearShadowLayer();
-        circle(canvas, x, y, size * 0.45f, known ? RED : GREY);
+        circle(canvas, x, y, size * RED_ACROSS / 2, known ? RED : GREY);
         circle(canvas, x, y, size * 0.365f, alarm ? RED : dark ? NIGHT_FACE : Color.WHITE);
         text(canvas, known ? String.valueOf(limit) : "–", x, y, size * (limit >= 100 ? 0.42f : 0.52f),
                 alarm || dark ? Color.WHITE : known ? BLACK : GREY);

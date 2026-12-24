@@ -1,4 +1,4 @@
-"""Explains a drive log: every road driven, the limit the sign showed, the limit on the map, and taps.
+"""Explains a log: when the sign came and went and why, then every road driven, the limit shown, the map's, and taps.
 
 Usage: python tools/read_log.py speed-limit-log-….csv gcc-states-latest.osm.pbf    (needs: pip install osmium)
 """
@@ -12,7 +12,14 @@ CELL = 0.002  # degrees, about 200 m
 
 def main(log, source):
     lines = [l for l in open(log, encoding="utf-8") if not l.startswith("#")]
-    fixes = list(csv.DictReader(lines))
+    rows = list(csv.DictReader(lines))
+    print("What the sign did:")
+    for r in rows:
+        if r["event"] not in ("", "limit", "tap"):
+            print(f"  {r['time']}  {r['event']}" + (f"  at {r['lat']},{r['lon']}, limit {r['limit']}" if r["lat"] else ""))
+    fixes = [r for r in rows if r["lat"] and r["event"] in ("", "limit", "tap")]
+    if not fixes:
+        sys.exit("No drives in this log: recording was off.")
     near = {(int(float(f["lat"]) / CELL) + i, int(float(f["lon"]) / CELL) + j) for f in fixes for i in (-1, 0, 1) for j in (-1, 0, 1)}
     grid = {}
     for w in osmium.FileProcessor(source).with_locations().with_filter(osmium.filter.KeyFilter("highway")):

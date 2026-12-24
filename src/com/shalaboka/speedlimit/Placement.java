@@ -7,24 +7,28 @@ import android.graphics.Rect;
 /**
  * Settings of the sign and where they put it, for the real screen and for the picture in the settings.
  * CarPlay has two layouts: one app on the whole screen, or a smaller map beside the music (split).
- * Each keeps its own spot, stored as a share of the free space so it survives a change of size.
+ * Each keeps its own spot: the middle and the top of the limit sign, so a change of size grows it in place.
  */
 final class Placement {
-    static final String KEY_STYLE = "style", KEY_SHOW_SPEED = "showSpeed", KEY_SIZE = "size", KEY_OPACITY = "opacity";
+    static final String KEY_STYLE = "style", KEY_SHOW_SPEED = "showSpeed", KEY_SIZE = "scale", KEY_OPACITY = "opacity";
     static final String KEY_FOLLOW_SPLIT = "followSplit", KEY_MINIMIZED = "minimized";
     static final String KEY_ALERT = "alert", KEY_MARGIN = "margin", KEY_NIGHT = "darkAtNight";
-    /** Percent of the screen's shorter side, and percent. */
-    static final int DEFAULT_SIZE = 12, MIN_SIZE = 8, MAX_SIZE = 35;
+    /** Hide the sign while CarPlay shows something else than Google Maps. */
+    static final String KEY_ONLY_MAPS = "onlyMaps";
+    /** Percent of Google's own speed circle. */
+    static final int DEFAULT_SIZE = 100, MIN_SIZE = 70, MAX_SIZE = 300;
     static final int DEFAULT_OPACITY = 100, MIN_OPACITY = 30;
     /** Km/h over the limit before the sign turns red. */
     static final int DEFAULT_MARGIN = 5;
 
     private static final int DEFAULT_STYLE = SignView.LIMIT_ONLY;
-    private static final int SPLIT_PERCENT = 85;
-    // Right below Google Maps' own speed, measured on this head unit at 1280x720: its centre is at
-    // (1233, 47) on the whole screen and (824, 55) on the small map.
-    private static final float[] DEFAULT_X = {0.997f, 0.6529f}, DEFAULT_Y = {0.145f, 0.1437f};
-    private static final String[] KEY_X = {"x", "xSplit"}, KEY_Y = {"y", "ySplit"};
+    // Google Maps' own speed circle, measured on this head unit at 1280x720: 67 pixels across in both layouts,
+    // with its centre at (1233, 47) on the whole screen and (825, 55) on the small map. The sign goes right below.
+    static final int GOOGLE_ACROSS = 67;
+    static final int[] GOOGLE_X = {1233, 825}, GOOGLE_Y = {47, 55};
+    private static final int GAP = 5;
+    // New names in 3.1: older versions saved these as other shares, which would now land elsewhere.
+    private static final String[] KEY_X = {"middle", "middleSplit"}, KEY_Y = {"top", "topSplit"};
 
     private final SharedPreferences prefs;
     private final int layout;
@@ -61,7 +65,7 @@ final class Placement {
     static void reset(SharedPreferences prefs) {
         SharedPreferences.Editor edit = prefs.edit();
         for (String key : new String[]{KEY_X[0], KEY_X[1], KEY_Y[0], KEY_Y[1], KEY_STYLE, KEY_SHOW_SPEED, KEY_SIZE,
-                KEY_OPACITY, KEY_FOLLOW_SPLIT, KEY_MINIMIZED, KEY_ALERT, KEY_MARGIN, KEY_NIGHT}) edit.remove(key);
+                KEY_OPACITY, KEY_FOLLOW_SPLIT, KEY_MINIMIZED, KEY_ALERT, KEY_MARGIN, KEY_NIGHT, KEY_ONLY_MAPS}) edit.remove(key);
         edit.apply();
     }
 
@@ -70,16 +74,17 @@ final class Placement {
     }
 
     int size() {
-        int size = Math.min(width, height) * prefs.getInt(KEY_SIZE, DEFAULT_SIZE) / 100;
-        return layout == 1 ? size * SPLIT_PERCENT / 100 : size;
+        float google = Math.min(width, height) * GOOGLE_ACROSS / 720f;
+        return Math.round(google / SignView.RED_ACROSS * prefs.getInt(KEY_SIZE, DEFAULT_SIZE) / 100);
     }
 
     /** The window of the sign, kept on the screen. */
     Rect window() {
         int size = size(), style = style(prefs);
         int w = SignView.width(style, size), h = SignView.height(style, size);
-        int x = Math.round((width - size) * prefs.getFloat(KEY_X[layout], DEFAULT_X[layout])) + size - w;
-        int y = Math.round((height - size) * prefs.getFloat(KEY_Y[layout], DEFAULT_Y[layout])) - rise(style, size);
+        float middle = prefs.getFloat(KEY_X[layout], GOOGLE_X[layout] / 1280f);
+        float top = prefs.getFloat(KEY_Y[layout], (GOOGLE_Y[layout] + GOOGLE_ACROSS / 2f + GAP) / 720f);
+        int x = Math.round(width * middle - size / 2f) + size - w, y = Math.round(height * top) - rise(style, size);
         Point corner = keepOnScreen(x, y);
         return new Rect(corner.x, corner.y, corner.x + w, corner.y + h);
     }
@@ -93,9 +98,9 @@ final class Placement {
     /** Remembers a window that was dragged to this corner. */
     void save(int left, int top) {
         int size = size(), style = style(prefs);
-        int x = left + SignView.width(style, size) - size, y = top + rise(style, size);
-        prefs.edit().putFloat(KEY_X[layout], x / (float) (width - size))
-                .putFloat(KEY_Y[layout], y / (float) (height - size)).apply();
+        float middle = left + SignView.width(style, size) - size / 2f;
+        prefs.edit().putFloat(KEY_X[layout], middle / width)
+                .putFloat(KEY_Y[layout], (top + rise(style, size)) / (float) height).apply();
     }
 
     /** The saved spot is the limit sign's. The speed goes one place above it, where Google shows its own. */

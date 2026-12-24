@@ -17,6 +17,7 @@ import android.provider.Settings;
 import android.view.Gravity;
 import android.view.View;
 import android.view.ViewGroup.LayoutParams;
+import android.view.WindowManager;
 import android.widget.LinearLayout;
 import android.widget.ScrollView;
 import android.widget.TextView;
@@ -51,7 +52,7 @@ public final class MainActivity extends Activity {
     private TextView fullTab;
     private TextView splitTab;
     private TextView splitState;
-    private TextView logButton;
+    private LogPanel log;
     private final TextView[] tabs = new TextView[TAB_NAMES.length];
     private final View[] panels = new View[TAB_NAMES.length];
     private final View[] shapes = new View[SHAPES.length];
@@ -104,6 +105,7 @@ public final class MainActivity extends Activity {
         if (SpeedService.get() != null) SpeedService.get().startGps();
         readMapDate();
         updates.refresh();
+        log.refresh();
         page.removeCallbacks(tick);
         tick.run();
     }
@@ -154,7 +156,7 @@ public final class MainActivity extends Activity {
         buildLook(columns[LOOK]);
         buildPlace(columns[PLACE]);
         updates = new UpdatesPanel(this, ui, prefs(), columns[UPDATES]);
-        buildLog(columns[LOG]);
+        log = new LogPanel(this, ui, prefs(), columns[LOG]);
         open(openTab);
 
         page = now.screenWidthDp >= Math.max(WIDE_DP, now.screenHeightDp) ? wide(side) : narrow(side);
@@ -206,6 +208,7 @@ public final class MainActivity extends Activity {
             ui.selectTab(tabs[i], i == tab);
             panels[i].setVisibility(i == tab ? View.VISIBLE : View.GONE);
         }
+        if (tab == LOG) log.refresh();
     }
 
     private void buildSetup(LinearLayout column) {
@@ -303,23 +306,10 @@ public final class MainActivity extends Activity {
         card.addView(ui.button(getString(R.string.place_real), false, tapped -> placeOnScreen()), ui.below(10));
         LinearLayout follow = ui.card(panel);
         toggle(follow, R.string.follow, R.string.follow_detail, Placement.KEY_FOLLOW_SPLIT, true);
+        toggle(follow, R.string.only_maps, R.string.only_maps_detail, Placement.KEY_ONLY_MAPS, true);
         splitState = ui.text("", 14, Ui.MUTED);
         follow.addView(splitState, ui.below(2));
         showLayout(previewSplit);
-    }
-
-    private void buildLog(LinearLayout panel) {
-        LinearLayout card = ui.card(panel);
-        toggle(card, R.string.log_on, R.string.log_on_detail, DriveLog.KEY_ON, false);
-        card.addView(note(R.string.log_help), ui.below(8));
-        LinearLayout row = ui.row();
-        logButton = ui.button(getString(R.string.log_share), true, tapped -> shareLog());
-        ui.share(row, logButton, ui.button(getString(R.string.log_delete), false,
-                tapped -> confirm(R.string.log_delete_title, R.string.delete, () -> {
-                    DriveLog.delete(this);
-                    toast(R.string.log_deleted);
-                })));
-        card.addView(row, ui.below(12));
     }
 
     private void toggle(LinearLayout card, int name, int detail, String key, boolean byDefault) {
@@ -393,19 +383,6 @@ public final class MainActivity extends Activity {
         }
     }
 
-    private void shareLog() {
-        if (DriveLog.isEmpty(this)) {
-            toast(R.string.log_empty);
-            return;
-        }
-        Task.run(this, logButton, R.string.log_saving, () -> DriveLog.export(this), file -> {
-            toast(R.string.log_saved);
-            startActivity(Intent.createChooser(new Intent(Intent.ACTION_SEND).setType("text/csv")
-                            .putExtra(Intent.EXTRA_STREAM, file).addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION),
-                    getString(R.string.log_share_title)));
-        }, () -> toast(R.string.log_failed));
-    }
-
     /** Map date of the limits in use, in words. */
     String mapDate() {
         return mapDate;
@@ -451,10 +428,20 @@ public final class MainActivity extends Activity {
         }
     }
 
-    private void confirm(int question, int yes, Runnable action) {
-        AlertDialog dialog = new AlertDialog.Builder(this).setMessage(question)
+    void confirm(int question, int yes, Runnable action) {
+        show(new AlertDialog.Builder(this).setMessage(question)
                 .setPositiveButton(yes, (asked, which) -> action.run())
-                .setNegativeButton(R.string.cancel, null).create();
+                .setNegativeButton(R.string.cancel, null).create());
+    }
+
+    void showPage(View content, Runnable onClosed) {
+        AlertDialog dialog = new AlertDialog.Builder(this).setView(content).setPositiveButton(R.string.close, null)
+                .setOnDismissListener(closed -> onClosed.run()).create();
+        show(dialog);
+        dialog.getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
+    }
+
+    private void show(AlertDialog dialog) {
         dialog.getWindow().getDecorView().setLayoutDirection(page.getLayoutDirection());
         dialog.getWindow().setBackgroundDrawable(new InsetDrawable(ui.shape(Ui.RAISED, 20), ui.dp(16)));
         dialog.show();
