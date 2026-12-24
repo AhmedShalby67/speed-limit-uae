@@ -23,10 +23,10 @@ jobs:
         with: { distribution: temurin, java-version: "17" }
       - name: Download the map
         run: |
-          url=https://download.geofabrik.de/asia/gcc-states-latest.osm.pbf
-          final=$(curl -fsSIL -o /dev/null -w '%{url_effective}' $url)
-          curl -fsSL --retry 5 -o map.osm.pbf "$final"
-          test "$(curl -fsSL --retry 5 "$final.md5" | cut -d' ' -f1)" = "$(md5sum map.osm.pbf | cut -d' ' -f1)"
+          get() { curl -fsSL --connect-timeout 20 --retry 8 --retry-delay 15 --retry-all-errors "$@"; }
+          final=$(get -I -o /dev/null -w '%{url_effective}' https://download.geofabrik.de/asia/gcc-states-latest.osm.pbf)
+          get -o map.osm.pbf "$final"
+          test "$(get "$final.md5" | cut -d' ' -f1)" = "$(md5sum map.osm.pbf | cut -d' ' -f1)"
       - run: pip install osmium==4.*
       - run: python tools/build_roads.py map.osm.pbf out
       - name: Test on simulated drives
