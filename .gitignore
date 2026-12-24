@@ -1,0 +1,15 @@
+# signing key: never publish
+*.keystore
+.keystore-pass
+# built or downloaded
+build/
+dist/
+*.apk
+*.idsig
+assets/roads.bin
+assets/roads.json
+.cache/
+# local pictures
+/*.png
+__pycache__/
+.DS_Store

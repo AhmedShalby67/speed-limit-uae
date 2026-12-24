@@ -1,0 +1,382 @@
+package com.shalaboka.speedlimit;
+
+import android.Manifest;
+import android.accessibilityservice.AccessibilityService;
+import android.app.Notification;
+import android.app.NotificationChannel;
+import android.app.NotificationManager;
+import android.app.PendingIntent;
+import android.content.BroadcastReceiver;
+import android.content.ComponentName;
+import android.content.Context;
+import android.content.Intent;
+import android.content.IntentFilter;
+import android.content.SharedPreferences;
+import android.content.pm.PackageManager;
+import android.graphics.PixelFormat;
+import android.graphics.Point;
+import android.graphics.Rect;
+import android.location.Location;
+import android.location.LocationListener;
+import android.location.LocationManager;
+import android.net.ConnectivityManager;
+import android.net.Network;
+import android.net.NetworkCapabilities;
+import android.os.Bundle;
+import android.os.Handler;
+import android.os.Looper;
+import android.os.SystemClock;
+import android.util.Log;
+import android.view.Gravity;
+import android.view.MotionEvent;
+import android.view.View;
+import android.view.WindowManager;
+import android.view.accessibility.AccessibilityEvent;
+
+import java.io.IOException;
+
+/**
+ * Shows speed and speed limit over DiPlay's CarPlay screen while the car moves. An accessibility
+ * service because Android restarts it by itself after a boot or a kill, tells it which screen opened,
+ * and lets it draw on top, all from one switch.
+ */
+public final class SpeedService extends AccessibilityService implements LocationListener {
+    static final String PREFS = "speed";
+
+    private static final String TAG = "SpeedLimit";
+    private static final String CHANNEL_SERVICE = "speed", CHANNEL_UPDATES = "updates";
+    private static final String DIPLAY_PACKAGE = "com.shihab.diplay";
+    private static final String CARPLAY_SCREEN = "CarPlayHostActivity";
+    /** Sent by the patched DiPlay, which can see whether CarPlay shows one app or the split screen. */
+    private static final String ACTION_LAYOUT = "com.shalaboka.speedlimit.LAYOUT";
+    private static final long LAYOUT_KNOWN_MS = 60_000;
+    private static final float MOVING_KMH = 5;
+    private static final long STOPPED_HIDE_MS = 15_000;
+    private static final long FIX_LOST_MS = 5_000;
+    private static final long PREVIEW_MS = 20_000;
+    private static final int FIXES_TO_SWITCH = 2;
+    private static final long LONG_PRESS_MS = 600;
+    private static final long RETRY_UPDATE_MS = 60 * 60 * 1000;
+
+    private static SpeedService instance;
+
+    private final Handler main = new Handler(Looper.getMainLooper());
+    private SignView sign;
+    private final Runnable hide = () -> { if (sign != null) sign.setVisibility(View.GONE); };
+    private final Runnable endPreview = this::endPreview;
+    private volatile RoadLimits roads;
+    // ponytail: assumed true until the first screen change, so a restart mid-drive still shows the sign.
+    private boolean carPlayInFront = true;
+    private boolean split;
+    private long lastLayout;
+    private long lastMoving;
+    private long lastFix;
+    private long previewUntil;
+    private long lastUpdateTry = -RETRY_UPDATE_MS;
+    private float grabX;
+    private float grabY;
+    private int shownLimit;
+    private int candidate;
+    private int candidateFixes;
+
+    static SpeedService get() {
+        return instance;
+    }
+
+    @Override
+    protected void onServiceConnected() {
+        instance = this;
+        startForeground(1, serviceNotification());
+        if (sign == null) {
+            sign = new SignView(this);
+            sign.setVisibility(View.GONE);
+            sign.setOnTouchListener(this::touch);
+            sign.setMinimized(prefs().getBoolean(Placement.KEY_MINIMIZED, false));
+            getSystemService(WindowManager.class).addView(sign, layout());
+            registerReceiver(layoutReceiver, new IntentFilter(ACTION_LAYOUT));
+            getSystemService(ConnectivityManager.class).registerDefaultNetworkCallback(online);
+            loadRoads();
+        }
+        startGps();
+    }
+
+    @Override
+    public void onDestroy() {
+        if (instance == this) instance = null;
+        main.removeCallbacksAndMessages(null);
+        getSystemService(LocationManager.class).removeUpdates(this);
+        if (sign != null) {
+            unregisterReceiver(layoutReceiver);
+            getSystemService(ConnectivityManager.class).unregisterNetworkCallback(online);
+            getSystemService(WindowManager.class).removeView(sign);
+            sign = null;
+        }
+        super.onDestroy();
+    }
+
+    @Override
+    public boolean onUnbind(Intent intent) {
+        if (instance == this) instance = null;
+        return super.onUnbind(intent);
+    }
+
+    @Override
+    public void onInterrupt() {}
+
+    /** Popups and system bars also send this event; only a real screen changes what is in front. */
+    @Override
+    public void onAccessibilityEvent(AccessibilityEvent event) {
+        if (event.getPackageName() == null || event.getClassName() == null) return;
+        String pkg = event.getPackageName().toString(), screen = event.getClassName().toString();
+        try {
+            getPackageManager().getActivityInfo(new ComponentName(pkg, screen), 0);
+        } catch (PackageManager.NameNotFoundException notAScreen) {
+            return;
+        }
+        carPlayInFront = pkg.startsWith(DIPLAY_PACKAGE) && screen.endsWith(CARPLAY_SCREEN);
+        if (!carPlayInFront && SystemClock.elapsedRealtime() > previewUntil) hide.run();
+    }
+
+    // ---- speed and limit
+
+    void startGps() {
+        if (checkSelfPermission(Manifest.permission.ACCESS_FINE_LOCATION) != PackageManager.PERMISSION_GRANTED) return;
+        LocationManager gps = getSystemService(LocationManager.class);
+        gps.removeUpdates(this);
+        try {
+            gps.requestLocationUpdates(LocationManager.GPS_PROVIDER, 1_000, 0, this, Looper.getMainLooper());
+        } catch (IllegalArgumentException noGps) {
+            Log.w(TAG, "No GPS provider", noGps);
+        }
+    }
+
+    @Override
+    public void onLocationChanged(Location fix) {
+        long now = SystemClock.elapsedRealtime();
+        lastFix = now;
+        float kmh = fix.getSpeed() * 3.6f;
+        if (kmh >= MOVING_KMH) {
+            lastMoving = now;
+            if (roads != null && fix.hasBearing()) {
+                settleLimit(roads.find(fix.getLatitude(), fix.getLongitude(), fix.getBearing(), kmh));
+            }
+        }
+        if (now < previewUntil) return;
+        boolean moving = lastMoving != 0 && now - lastMoving < STOPPED_HIDE_MS;
+        if (!carPlayInFront || !moving || sign == null) {
+            hide.run();
+            return;
+        }
+        sign.set(Math.round(kmh), shownLimit);
+        sign.setVisibility(sign.hasContent() ? View.VISIBLE : View.GONE);
+        // A tunnel or a lost signal must not leave an old speed on screen.
+        main.removeCallbacks(hide);
+        main.postDelayed(hide, FIX_LOST_MS);
+    }
+
+    /** One stray fix at a junction must not flip the sign. */
+    private void settleLimit(int found) {
+        candidateFixes = found == candidate ? candidateFixes + 1 : 1;
+        candidate = found;
+        if (candidateFixes >= FIXES_TO_SWITCH) shownLimit = found;
+    }
+
+    void loadRoads() {
+        new Thread(() -> {
+            try {
+                roads = RoadFile.load(this);
+            } catch (IOException | RuntimeException error) {
+                Log.e(TAG, "Could not load the speed limits", error);
+            }
+        }, "roads").start();
+    }
+
+    // ---- where the sign is
+
+    private final BroadcastReceiver layoutReceiver = new BroadcastReceiver() {
+        @Override
+        public void onReceive(Context context, Intent intent) {
+            boolean now = intent.getBooleanExtra("split", false);
+            lastLayout = SystemClock.elapsedRealtime();
+            if (now == split) return;
+            split = now;
+            refresh();
+        }
+    };
+
+    private Placement placement() {
+        Point screen = new Point();
+        getSystemService(WindowManager.class).getDefaultDisplay().getRealSize(screen);
+        boolean follow = prefs().getBoolean(Placement.KEY_FOLLOW_SPLIT, true);
+        return new Placement(prefs(), split && follow, screen.x, screen.y);
+    }
+
+    private WindowManager.LayoutParams layout() {
+        Rect window = placement().window();
+        WindowManager.LayoutParams params = new WindowManager.LayoutParams(window.width(), window.height(),
+                WindowManager.LayoutParams.TYPE_ACCESSIBILITY_OVERLAY,
+                WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE | WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN,
+                PixelFormat.TRANSLUCENT);
+        params.gravity = Gravity.TOP | Gravity.LEFT;
+        params.x = window.left;
+        params.y = window.top;
+        params.alpha = prefs().getInt(Placement.KEY_OPACITY, Placement.DEFAULT_OPACITY) / 100f;
+        sign.setStyle(Placement.style(prefs()));
+        return params;
+    }
+
+    /** Draws the sign with the current settings right away. */
+    void refresh() {
+        if (sign != null) apply(layout());
+    }
+
+    private void apply(WindowManager.LayoutParams params) {
+        getSystemService(WindowManager.class).updateViewLayout(sign, params);
+    }
+
+    /** Shows a sample sign on the real screen, which a finger can drag, for a short while. */
+    void preview() {
+        if (sign == null) return;
+        refresh();
+        sign.setMinimized(false);
+        sign.set(92, 80);
+        sign.setVisibility(View.VISIBLE);
+        keepPreview();
+    }
+
+    private void keepPreview() {
+        previewUntil = SystemClock.elapsedRealtime() + PREVIEW_MS;
+        main.removeCallbacks(hide);
+        main.removeCallbacks(endPreview);
+        main.postDelayed(endPreview, PREVIEW_MS);
+    }
+
+    private void endPreview() {
+        previewUntil = 0;
+        if (sign == null) return;
+        hide.run();
+        sign.setMinimized(prefs().getBoolean(Placement.KEY_MINIMIZED, false));
+    }
+
+    /** A tap hides or brings back the sign, a long press adds or removes the speed; a preview is dragged instead. */
+    private boolean touch(View view, MotionEvent event) {
+        if (SystemClock.elapsedRealtime() < previewUntil) return drag(view, event);
+        if (event.getAction() == MotionEvent.ACTION_DOWN) {
+            grabX = event.getRawX();
+            grabY = event.getRawY();
+        } else if (event.getAction() == MotionEvent.ACTION_UP && Math.hypot(event.getRawX() - grabX,
+                event.getRawY() - grabY) < view.getWidth() / 2f) {
+            boolean minimized = prefs().getBoolean(Placement.KEY_MINIMIZED, false);
+            if (!minimized && event.getEventTime() - event.getDownTime() >= LONG_PRESS_MS) {
+                prefs().edit().putBoolean(Placement.KEY_SHOW_SPEED, !Placement.showsSpeed(prefs())).apply();
+                refresh();
+            } else {
+                prefs().edit().putBoolean(Placement.KEY_MINIMIZED, !minimized).apply();
+                sign.setMinimized(!minimized);
+            }
+            if (!sign.hasContent()) hide.run();
+        }
+        return true;
+    }
+
+    private boolean drag(View view, MotionEvent event) {
+        WindowManager.LayoutParams params = (WindowManager.LayoutParams) view.getLayoutParams();
+        Placement placement = placement();
+        if (event.getAction() == MotionEvent.ACTION_DOWN) {
+            grabX = event.getRawX() - params.x;
+            grabY = event.getRawY() - params.y;
+        } else if (event.getAction() == MotionEvent.ACTION_MOVE) {
+            Point spot = placement.keepOnScreen(Math.round(event.getRawX() - grabX), Math.round(event.getRawY() - grabY));
+            params.x = spot.x;
+            params.y = spot.y;
+            apply(params);
+        } else if (event.getAction() == MotionEvent.ACTION_UP) {
+            placement.save(params.x, params.y);
+        }
+        keepPreview();
+        return true;
+    }
+
+    // ---- updates
+
+    /** The screen is often offline in the car, so updates run whenever it does get internet. */
+    private final ConnectivityManager.NetworkCallback online = new ConnectivityManager.NetworkCallback() {
+        @Override
+        public void onCapabilitiesChanged(Network network, NetworkCapabilities can) {
+            long now = SystemClock.elapsedRealtime();
+            if (!can.hasCapability(NetworkCapabilities.NET_CAPABILITY_VALIDATED)
+                    || now - lastUpdateTry < RETRY_UPDATE_MS) return;
+            Updater updater = new Updater(SpeedService.this);
+            if (!updater.roadsDue() && !updater.appDue()) return;
+            lastUpdateTry = now;
+            new Thread(() -> update(updater), "update").start();
+        }
+    };
+
+    private void update(Updater updater) {
+        try {
+            if (updater.roadsDue() && updater.updateRoads()) loadRoads();
+            if (!updater.appDue()) return;
+            Updater.AppUpdate app = updater.findApp();
+            if (app != null) getSystemService(NotificationManager.class).notify(2, updateNotification(app));
+        } catch (IOException offline) {
+            Log.w(TAG, "Update check failed; will try again later", offline);
+        }
+    }
+
+    // ---- for the settings screen
+
+    /** Seconds since the last position, or -1 before the first one. */
+    long fixAge() {
+        return lastFix == 0 ? -1 : (SystemClock.elapsedRealtime() - lastFix) / 1000;
+    }
+
+    int currentLimit() {
+        return shownLimit;
+    }
+
+    boolean roadsReady() {
+        return roads != null;
+    }
+
+    /** Null until the patched DiPlay has reported a layout in the last minute. */
+    Boolean splitNow() {
+        return lastLayout != 0 && SystemClock.elapsedRealtime() - lastLayout < LAYOUT_KNOWN_MS ? split : null;
+    }
+
+    private SharedPreferences prefs() {
+        return getSharedPreferences(PREFS, MODE_PRIVATE);
+    }
+
+    private Notification serviceNotification() {
+        getSystemService(NotificationManager.class).createNotificationChannel(
+                new NotificationChannel(CHANNEL_SERVICE, "Speed Limit", NotificationManager.IMPORTANCE_MIN));
+        return new Notification.Builder(this, CHANNEL_SERVICE)
+                .setSmallIcon(R.drawable.ic_status)
+                .setContentTitle("Speed Limit is on")
+                .setContentIntent(openApp())
+                .setOngoing(true)
+                .build();
+    }
+
+    private Notification updateNotification(Updater.AppUpdate app) {
+        getSystemService(NotificationManager.class).createNotificationChannel(
+                new NotificationChannel(CHANNEL_UPDATES, "New versions", NotificationManager.IMPORTANCE_DEFAULT));
+        return new Notification.Builder(this, CHANNEL_UPDATES)
+                .setSmallIcon(R.drawable.ic_status)
+                .setContentTitle("Speed Limit " + app.name + " is ready")
+                .setContentText("Tap to install")
+                .setContentIntent(openApp())
+                .setAutoCancel(true)
+                .build();
+    }
+
+    private PendingIntent openApp() {
+        return PendingIntent.getActivity(this, 0, new Intent(this, MainActivity.class), 0);
+    }
+
+    // Called by Android 10 and older; abstract there.
+    @Override public void onStatusChanged(String provider, int status, Bundle extras) {}
+    @Override public void onProviderEnabled(String provider) {}
+    @Override public void onProviderDisabled(String provider) {}
+}
