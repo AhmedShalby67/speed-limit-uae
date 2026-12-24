@@ -20,6 +20,7 @@ import java.nio.charset.StandardCharsets;
 import java.text.SimpleDateFormat;
 import java.util.Date;
 import java.util.Locale;
+import java.util.concurrent.ExecutionException;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 
@@ -85,7 +86,7 @@ final class DriveLog {
     }
 
     static boolean isEmpty(Context context) {
-        return file(context, NAME).length() == 0;
+        return file(context, NAME).length() == 0 && file(context, OLDER).length() == 0;
     }
 
     static void delete(Context context) {
@@ -100,6 +101,17 @@ final class DriveLog {
 
     /** Copies the log to Download/SpeedLimit and returns the copy, for sharing. Not on the main thread. */
     static Uri export(Context context) throws IOException {
+        try {
+            return WRITER.submit(() -> copyOut(context)).get();
+        } catch (ExecutionException failed) {
+            throw new IOException("could not export the drive log", failed.getCause());
+        } catch (InterruptedException stopped) {
+            Thread.currentThread().interrupt();
+            throw new IOException("stopped", stopped);
+        }
+    }
+
+    private static Uri copyOut(Context context) throws IOException {
         if (Build.VERSION.SDK_INT < 29) throw new IOException("needs Android 10");
         String name = "speed-limit-log-" + new SimpleDateFormat("yyyyMMdd-HHmm", Locale.US).format(new Date()) + ".csv";
         ContentValues values = new ContentValues();
@@ -118,6 +130,9 @@ final class DriveLog {
                     Updater.copy(in, out, 2 * MAX_BYTES);
                 }
             }
+        } catch (IOException | RuntimeException failed) {
+            resolver.delete(copy, null, null);
+            throw failed;
         }
         return copy;
     }

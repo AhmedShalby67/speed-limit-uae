@@ -49,7 +49,7 @@ final class PreviewView extends ViewGroup {
     }
 
     void refresh() {
-        sign.setStyle(Placement.style(prefs));
+        sign.setLook(prefs);
         sign.setAlpha(prefs.getInt(Placement.KEY_OPACITY, Placement.DEFAULT_OPACITY) / 100f);
         requestLayout();
         invalidate();
@@ -57,7 +57,9 @@ final class PreviewView extends ViewGroup {
 
     @Override
     protected void onMeasure(int widthSpec, int heightSpec) {
-        int width = MeasureSpec.getSize(widthSpec);
+        // Half the screen at most, so the button below it shows without scrolling.
+        int most = getResources().getDisplayMetrics().heightPixels / 2 * W / H;
+        int width = Math.min(MeasureSpec.getSize(widthSpec), most);
         setMeasuredDimension(width, width * H / W);
     }
 

@@ -12,9 +12,12 @@ import android.graphics.Rect;
 final class Placement {
     static final String KEY_STYLE = "style", KEY_SHOW_SPEED = "showSpeed", KEY_SIZE = "size", KEY_OPACITY = "opacity";
     static final String KEY_FOLLOW_SPLIT = "followSplit", KEY_MINIMIZED = "minimized";
+    static final String KEY_ALERT = "alert", KEY_MARGIN = "margin", KEY_NIGHT = "darkAtNight";
     /** Percent of the screen's shorter side, and percent. */
     static final int DEFAULT_SIZE = 12, MIN_SIZE = 8, MAX_SIZE = 35;
     static final int DEFAULT_OPACITY = 100, MIN_OPACITY = 30;
+    /** Km/h over the limit before the sign turns red. */
+    static final int DEFAULT_MARGIN = 5;
 
     private static final int DEFAULT_STYLE = SignView.LIMIT_ONLY;
     private static final int SPLIT_PERCENT = 85;
@@ -47,6 +50,23 @@ final class Placement {
 
     static int style(SharedPreferences prefs) {
         return showsSpeed(prefs) ? speedStyle(prefs) : SignView.LIMIT_ONLY;
+    }
+
+    /** Km/h over the limit before the sign turns red, or {@link Alarm#OFF}. */
+    static int margin(SharedPreferences prefs) {
+        return prefs.getBoolean(KEY_ALERT, true) ? prefs.getInt(KEY_MARGIN, DEFAULT_MARGIN) : Alarm.OFF;
+    }
+
+    /** Back to the shipped place and look; updates, the drive log and the language stay as they are. */
+    static void reset(SharedPreferences prefs) {
+        SharedPreferences.Editor edit = prefs.edit();
+        for (String key : new String[]{KEY_X[0], KEY_X[1], KEY_Y[0], KEY_Y[1], KEY_STYLE, KEY_SHOW_SPEED, KEY_SIZE,
+                KEY_OPACITY, KEY_FOLLOW_SPLIT, KEY_MINIMIZED, KEY_ALERT, KEY_MARGIN, KEY_NIGHT}) edit.remove(key);
+        edit.apply();
+    }
+
+    static boolean isDarkAtNight(SharedPreferences prefs) {
+        return prefs.getBoolean(KEY_NIGHT, true);
     }
 
     int size() {

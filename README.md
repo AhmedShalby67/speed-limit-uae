@@ -4,7 +4,9 @@ Shows the speed limit of the road you are on, over wireless CarPlay on an Androi
 
 ![Settings](docs/settings.png)
 
-- The sign sits right below the speed of Google Maps, and can show your own speed too. It turns red over the limit.
+- The sign sits right below the speed of Google Maps, and can show your own speed too, in four shapes.
+- It turns red over the limit, by a margin you choose, and dark after sunset.
+- In Arabic and English.
 - It works without internet. The limits of the whole UAE are on the head unit.
 - When CarPlay shows a small map beside the music, the sign moves onto the small map.
 - New speed limits arrive every two weeks, and new versions of the app install from its own settings.
@@ -14,7 +16,7 @@ Limits come from a map and can be missing or out of date. **The road sign always
 ## Install
 
 1. Download the newest `SpeedLimit-….apk` from [Releases](../../releases/latest) and open it on the head unit (Android 8 or later).
-2. Open the app and follow **Finish the setup**: location *all the time*, and the accessibility switch.
+2. Open the app (it starts in Arabic; **English** is at the top) and follow **Finish the setup**: location *all the time*, and the accessibility switch.
 3. On head units that close apps while the car sleeps, add Speed Limit to the list of apps to keep.
 
 It shows over [DiPlay](https://github.com/shihabal3amri/DiPlay). CarPlay is only a video on the head unit, so moving

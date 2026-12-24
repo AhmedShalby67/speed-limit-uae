@@ -29,21 +29,32 @@ public final class RoadLimitsTest {
         System.out.printf("all wrong %.2f%%, %.0f us per lookup%n", 100.0 * wrong / n, micros);
         if (roads.find(0, 0, 0, 50, 0) != 0 || roads.find(25.5, 53.5, 0, 50, 0) != 0) throw new AssertionError("limit at sea");
         keepsTheRoadPastAnExit();
+        fillsAnEmptySign();
         if (100.0 * wrong / n > 4) throw new AssertionError("too many wrong limits");
     }
 
     /** A 100 road going north with a 60 ramp 9 m to its right: no flicker beside it, a change once on it. */
     private static void keepsTheRoadPastAnExit() {
-        ByteBuffer map = ByteBuffer.allocate(20 + 8 + 20).order(java.nio.ByteOrder.LITTLE_ENDIAN);
-        map.putInt(0x31454155).putInt(5500000).putInt(2500000).putInt(1).putInt(1).putInt(0).putInt(2);
-        for (int[] road : new int[][]{{500, 100}, {509, 60}}) {
-            map.putShort((short) road[0]).putShort((short) 0).putShort((short) road[0]).putShort((short) 1000);
-            map.put((byte) road[1]).put((byte) 1);
-        }
-        RoadLimits roads = new RoadLimits((ByteBuffer) map.flip());
+        RoadLimits roads = twoRoads(100, 60);
         double nearRamp = 55.00506, onRamp = 55.00509;
         if (roads.find(25.005, nearRamp, 0, 90, 100) != 100) throw new AssertionError("flickers at an exit");
         if (roads.find(25.005, onRamp, 0, 90, 100) != 60) throw new AssertionError("stuck on the road left behind");
         if (roads.find(25.005, nearRamp, 180, 90, 100) != 0) throw new AssertionError("wrong way on a oneway road");
+    }
+
+    /** An empty sign takes the nearest road at once, though an unmapped one runs beside it. */
+    private static void fillsAnEmptySign() {
+        if (twoRoads(100, 0).find(25.005, 55.00504, 0, 90, 0) != 100) throw new AssertionError("stays empty");
+    }
+
+    /** Two oneway roads going north, 9 m apart. */
+    private static RoadLimits twoRoads(int left, int right) {
+        ByteBuffer map = ByteBuffer.allocate(20 + 8 + 20).order(java.nio.ByteOrder.LITTLE_ENDIAN);
+        map.putInt(0x31454155).putInt(5500000).putInt(2500000).putInt(1).putInt(1).putInt(0).putInt(2);
+        for (int[] road : new int[][]{{500, left}, {509, right}}) {
+            map.putShort((short) road[0]).putShort((short) 0).putShort((short) road[0]).putShort((short) 1000);
+            map.put((byte) road[1]).put((byte) 1);
+        }
+        return new RoadLimits((ByteBuffer) map.flip());
     }
 }

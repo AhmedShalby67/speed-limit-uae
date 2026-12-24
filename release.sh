@@ -5,6 +5,7 @@
 set -euo pipefail
 cd "$(dirname "$0")"; NOTES="${1:?say what is new}"; read -r CODE NAME < VERSION
 [ -z "$(git status --porcelain)" ] || { echo "Commit first"; exit 1; }
+git pull -q --rebase origin main # the workflow commits here too
 # Ship the newest published speed limits inside the app.
 gh release download roads -p roads.bin.gz -p roads.json -D build/roads --clobber
 echo "$(python3 -c 'import json;print(json.load(open("build/roads/roads.json"))["sha256"])')  build/roads/roads.bin.gz" | shasum -a 256 -c

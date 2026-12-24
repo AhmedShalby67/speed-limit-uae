@@ -6,7 +6,7 @@ on:
   workflow_dispatch:
   push:
     branches: [main]
-    paths: ["data/corrections.json", "tools/**", "test/**", "src/com/shalaboka/speedlimit/RoadLimits.java", ".github/workflows/roads.yml"]
+    paths: ["data/corrections.json", "tools/**", "test/**", "src/com/shalaboka/speedlimit/RoadLimits.java", "src/com/shalaboka/speedlimit/Alarm.java", "src/com/shalaboka/speedlimit/Sun.java", ".github/workflows/roads.yml"]
 permissions:
   contents: write
 concurrency:
@@ -32,7 +32,8 @@ jobs:
       - name: Test on simulated drives
         run: |
           python test/make_fixes.py map.osm.pbf fixes.csv
-          javac -d classes src/com/shalaboka/speedlimit/RoadLimits.java test/RoadLimitsTest.java
+          javac -d classes src/com/shalaboka/speedlimit/{RoadLimits,Alarm,Sun}.java test/*.java
+          java -cp classes com.shalaboka.speedlimit.SignRulesTest
           java -cp classes com.shalaboka.speedlimit.RoadLimitsTest out/roads.bin fixes.csv
       - name: Publish
         env: { GH_TOKEN: "${{ github.token }}" }

@@ -19,6 +19,7 @@ final class RoadLimits {
     private static final int FAST_KMH = 65;
     private static final double MINOR_ROAD_PENALTY_M = 20;
     // A ramp beside the road must be clearly closer before the sign changes, or it flickers at every exit.
+    // An empty sign has nothing to hold on to: it takes the nearest road at once.
     private static final double CHANGE_PENALTY_M = 7;
 
     private static final double REJECTED = 1e9;
@@ -55,7 +56,7 @@ final class RoadLimits {
                 for (int i = data.getInt(index), end = data.getInt(index + 4); i < end; i++) {
                     int at = segments + i * SEGMENT;
                     int here = data.get(at + 8) & 0xFF;
-                    double score = score(at, px, py, east, bearing, speedKmh) + (here == shown ? 0 : CHANGE_PENALTY_M);
+                    double score = score(at, px, py, east, bearing, speedKmh) + (here == shown || shown == UNKNOWN ? 0 : CHANGE_PENALTY_M);
                     if (score < best) {
                         best = score;
                         limit = here;

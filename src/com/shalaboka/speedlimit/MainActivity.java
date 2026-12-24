@@ -2,90 +2,128 @@ package com.shalaboka.speedlimit;
 
 import android.Manifest;
 import android.app.Activity;
+import android.app.AlertDialog;
 import android.content.ActivityNotFoundException;
+import android.content.Context;
 import android.content.Intent;
 import android.content.SharedPreferences;
-import android.content.pm.PackageInstaller;
 import android.content.pm.PackageManager;
 import android.content.res.Configuration;
+import android.graphics.drawable.InsetDrawable;
 import android.net.Uri;
 import android.os.Build;
 import android.os.Bundle;
 import android.provider.Settings;
-import android.util.Log;
 import android.view.Gravity;
 import android.view.View;
-import android.view.ViewGroup;
+import android.view.ViewGroup.LayoutParams;
 import android.widget.LinearLayout;
 import android.widget.ScrollView;
-import android.widget.Switch;
 import android.widget.TextView;
 import android.widget.Toast;
 
-import java.io.IOException;
+import java.time.LocalDate;
+import java.time.format.DateTimeFormatter;
+import java.time.format.DateTimeParseException;
 
-/** Settings: a picture of CarPlay to place the sign on, how it looks, and updates. */
+/** Settings: the live limit on one side; how the sign looks, where it goes, updates and the drive log on the other. */
 public final class MainActivity extends Activity {
+    /** Opens the updates, from the notification about a new version. */
+    static final String ACTION_SHOW_UPDATE = "com.shalaboka.speedlimit.SHOW_UPDATE";
+
     private static final long REFRESH_MS = 1_000;
     private static final int WIDE_DP = 700;
-    private static final String OFFLINE = "Could not update. Check that the screen has internet.";
-    /** In the order of SignView's shape constants. */
-    private static final String[] SHAPES = {"Below", "Beside", "One circle"};
+    private static final int LOOK = 0, PLACE = 1, UPDATES = 2, LOG = 3;
+    private static final int[] TAB_NAMES = {R.string.tab_look, R.string.tab_place, R.string.tab_updates, R.string.tab_log};
+    private static final int[] SHAPES = {SignView.LIMIT_ONLY, SignView.STACKED, SignView.SIDE_BY_SIDE, SignView.DIAL};
+    private static final int[] SHAPE_NAMES = {R.string.shape_limit, R.string.shape_below, R.string.shape_beside, R.string.shape_dial};
+    private static final int[] MARGINS = {0, 5, 10, 20};
+    private static final String STATE_TAB = "tab", STATE_SPLIT = "split";
 
     private Ui ui;
-    private Updater updater;
+    private View page;
+    private Hero hero;
+    private UpdatesPanel updates;
     private PreviewView preview;
-    private boolean previewSplit;
-    private TextView status;
     private LinearLayout setup;
     private View locationRow;
     private View serviceRow;
-    private View fullTab;
-    private View splitTab;
+    private TextView fullTab;
+    private TextView splitTab;
     private TextView splitState;
-    private Switch showSpeed;
-    private final LinearLayout[] shapes = new LinearLayout[SHAPES.length];
-    private TextView roadsText;
-    private TextView roadsButton;
-    private TextView appText;
-    private TextView appButton;
     private TextView logButton;
-    private Updater.AppUpdate found;
+    private final TextView[] tabs = new TextView[TAB_NAMES.length];
+    private final View[] panels = new View[TAB_NAMES.length];
+    private final View[] shapes = new View[SHAPES.length];
+    private final View[] margins = new View[MARGINS.length];
+    private String mapDate = "";
+    private int openTab = LOOK;
+    private boolean previewSplit;
     private final Runnable tick = new Runnable() {
         @Override public void run() {
             show();
-            status.postDelayed(this, REFRESH_MS);
+            page.postDelayed(this, REFRESH_MS);
         }
     };
+
+    @Override
+    protected void attachBaseContext(Context base) {
+        super.attachBaseContext(Language.wrap(base));
+    }
 
     @Override
     protected void onCreate(Bundle saved) {
         super.onCreate(saved);
         ui = new Ui(this);
-        updater = new Updater(this);
+        if (saved != null) {
+            openTab = saved.getInt(STATE_TAB);
+            previewSplit = saved.getBoolean(STATE_SPLIT);
+        }
         build();
-        if (updater.appDue()) checkApp(false);
+        if (saved == null) handle(getIntent());
+    }
+
+    @Override
+    protected void onSaveInstanceState(Bundle state) {
+        super.onSaveInstanceState(state);
+        state.putInt(STATE_TAB, openTab);
+        state.putBoolean(STATE_SPLIT, previewSplit);
     }
 
     @Override
     public void onConfigurationChanged(Configuration changed) {
         super.onConfigurationChanged(changed);
+        page.removeCallbacks(tick);
         build();
-        show();
+        page.post(tick);
     }
 
     @Override
     protected void onResume() {
         super.onResume();
         if (SpeedService.get() != null) SpeedService.get().startGps();
-        status.removeCallbacks(tick);
+        readMapDate();
+        updates.refresh();
+        page.removeCallbacks(tick);
         tick.run();
     }
 
     @Override
     protected void onPause() {
-        status.removeCallbacks(tick);
+        page.removeCallbacks(tick);
         super.onPause();
+    }
+
+    @Override
+    protected void onNewIntent(Intent intent) {
+        super.onNewIntent(intent);
+        handle(intent);
+    }
+
+    private void handle(Intent intent) {
+        if (!ACTION_SHOW_UPDATE.equals(intent.getAction())) return;
+        open(UPDATES);
+        updates.checkApp(true);
     }
 
     private SharedPreferences prefs() {
@@ -95,173 +133,204 @@ public final class MainActivity extends Activity {
     // ---- layout
 
     private void build() {
-        if (status != null) status.removeCallbacks(tick);
-        LinearLayout left = ui.column(), right = ui.column();
-        buildPlacement(left);
-        buildSetup(right);
-        buildLook(right);
-        buildUpdates(right);
-        buildLog(right);
-        buildAbout(right);
+        readMapDate();
+        Configuration now = getResources().getConfiguration();
+        int signDp = Math.max(110, Math.min(230, now.screenHeightDp * 3 / 10));
+        hero = new Hero(this, ui, prefs(), signDp, () -> {
+            Language.switchOver(this);
+            if (SpeedService.get() != null) SpeedService.get().showNotification();
+            recreate();
+        });
 
-        int gap = ui.dp(16);
-        ScrollView scroll = new ScrollView(this);
-        scroll.setClipToPadding(false);
-        if (getResources().getConfiguration().screenWidthDp >= WIDE_DP) {
-            LinearLayout page = new LinearLayout(this);
-            ScrollView leftScroll = new ScrollView(this);
-            left.setPadding(gap, gap, gap / 2, gap);
-            right.setPadding(gap / 2, gap, gap, gap);
-            leftScroll.addView(left);
-            scroll.addView(right);
-            page.addView(leftScroll, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.MATCH_PARENT, 1));
-            page.addView(scroll, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.MATCH_PARENT, 1));
-            setContentView(page);
-        } else {
-            LinearLayout page = ui.column();
-            page.setPadding(gap, gap, gap, gap);
-            page.addView(left);
-            page.addView(right, ui.below(0));
-            scroll.addView(page);
-            setContentView(scroll);
+        LinearLayout side = ui.column();
+        buildSetup(side);
+        side.addView(buildTabs(), ui.below(0));
+        LinearLayout[] columns = new LinearLayout[TAB_NAMES.length];
+        for (int i = 0; i < columns.length; i++) {
+            columns[i] = ui.column();
+            panels[i] = columns[i];
+            side.addView(columns[i], ui.below(12));
         }
-        if (SpeedService.get() != null || status.getParent() != null) status.post(tick);
+        buildLook(columns[LOOK]);
+        buildPlace(columns[PLACE]);
+        updates = new UpdatesPanel(this, ui, prefs(), columns[UPDATES]);
+        buildLog(columns[LOG]);
+        open(openTab);
+
+        page = now.screenWidthDp >= Math.max(WIDE_DP, now.screenHeightDp) ? wide(side) : narrow(side);
+        page.setLayoutDirection(now.getLayoutDirection()); // the window itself follows the head unit's language
+        setContentView(page);
     }
 
-    private void buildPlacement(LinearLayout column) {
-        LinearLayout top = ui.row();
-        TextView title = ui.text("Speed Limit", 24, Ui.TEXT);
-        title.setTypeface(android.graphics.Typeface.create("sans-serif-medium", android.graphics.Typeface.NORMAL));
-        top.addView(title, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1));
-        status = ui.text("", 14, Ui.TEXT);
-        status.setPadding(ui.dp(12), ui.dp(5), ui.dp(12), ui.dp(5));
-        status.setBackground(ui.shape(Ui.RAISED, 20));
-        top.addView(status);
-        LinearLayout.LayoutParams above = ui.below(0);
-        above.bottomMargin = ui.dp(12);
-        column.addView(top, above);
+    private View wide(View side) {
+        int gap = ui.dp(16);
+        LinearLayout row = new LinearLayout(this);
+        ScrollView left = new ScrollView(this), right = new ScrollView(this);
+        left.setFillViewport(true);
+        left.setPadding(gap, gap, gap, gap);
+        left.addView(hero);
+        right.setPaddingRelative(0, gap, gap, 0);
+        right.addView(side);
+        row.addView(left, new LinearLayout.LayoutParams(0, LayoutParams.MATCH_PARENT, 3));
+        row.addView(right, new LinearLayout.LayoutParams(0, LayoutParams.MATCH_PARENT, 6));
+        return row;
+    }
 
-        LinearLayout card = ui.card(column, "Where the sign goes");
-        LinearLayout tabs = ui.row();
-        fullTab = ui.button("Full map", false, v -> showLayout(false));
-        splitTab = ui.button("Split screen", false, v -> showLayout(true));
-        ui.share(tabs, fullTab, splitTab);
-        card.addView(tabs, ui.below(10));
-        preview = new PreviewView(this, prefs(), this::changed);
-        preview.setBackground(ui.shape(Ui.RAISED, 14));
-        card.addView(preview, ui.below(10));
-        card.addView(ui.text("Drag the sign on the picture. Each layout keeps its own place.", 13, Ui.MUTED), ui.below(8));
-        card.addView(ui.button("Place it on the real screen (20 s)", false, v -> placeOnScreen()), ui.below(10));
-        ui.toggle(card, "Follow the map in split screen", "Moves and shrinks the sign with the small map",
-                prefs().getBoolean(Placement.KEY_FOLLOW_SPLIT, true), (box, on) -> {
-                    prefs().edit().putBoolean(Placement.KEY_FOLLOW_SPLIT, on).apply();
-                    changed();
-                });
-        splitState = ui.text("", 13, Ui.MUTED);
-        card.addView(splitState, ui.below(2));
-        showLayout(previewSplit);
+    private View narrow(View side) {
+        int gap = ui.dp(16);
+        LinearLayout column = ui.column();
+        column.setPadding(gap, gap, gap, gap);
+        column.addView(hero, ui.below(0));
+        column.addView(side, ui.below(12));
+        ScrollView scroll = new ScrollView(this);
+        scroll.addView(column);
+        return scroll;
+    }
+
+    private View buildTabs() {
+        LinearLayout row = ui.row();
+        row.setBackground(ui.shape(Ui.CARD, 16));
+        row.setPadding(ui.dp(5), ui.dp(5), ui.dp(5), ui.dp(5));
+        for (int i = 0; i < tabs.length; i++) {
+            int tab = i;
+            tabs[i] = ui.button(getString(TAB_NAMES[i]), false, tapped -> open(tab));
+            tabs[i].setPadding(ui.dp(4), ui.dp(4), ui.dp(4), ui.dp(4));
+        }
+        ui.share(row, tabs);
+        return row;
+    }
+
+    private void open(int tab) {
+        openTab = tab;
+        for (int i = 0; i < tabs.length; i++) {
+            ui.selectTab(tabs[i], i == tab);
+            panels[i].setVisibility(i == tab ? View.VISIBLE : View.GONE);
+        }
     }
 
     private void buildSetup(LinearLayout column) {
-        setup = ui.card(column, "Finish the setup");
-        locationRow = step("Location", "Choose \"Allow all the time\"", v -> askLocation());
-        serviceRow = step("Speed Limit over CarPlay", "Turn it on in Accessibility", v -> openAccessibility());
+        setup = ui.card(column);
+        setup.addView(ui.title(getString(R.string.setup_title), 18));
+        locationRow = step(R.string.setup_location, R.string.setup_location_detail, tapped -> askLocation());
+        serviceRow = step(R.string.setup_service, R.string.setup_service_detail, tapped -> openAccessibility());
     }
 
-    private View step(String title, String detail, View.OnClickListener onClick) {
-        LinearLayout row = ui.row(), words = ui.column();
-        words.addView(ui.text(title, 16, Ui.TEXT));
-        words.addView(ui.text(detail, 13, Ui.MUTED));
-        row.addView(words, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1));
-        row.addView(ui.button("Allow", true, onClick));
+    private View step(int name, int detail, View.OnClickListener onClick) {
+        LinearLayout row = ui.row();
+        ui.words(row, getString(name), ui.text(getString(detail), 14, Ui.MUTED));
+        row.addView(ui.button(getString(R.string.allow), true, onClick));
         setup.addView(row, ui.below(10));
         return row;
     }
 
-    private void buildLook(LinearLayout column) {
-        LinearLayout card = ui.card(column, "Look");
-        showSpeed = ui.toggle(card, "Show my speed", "Covers the speed of Google Maps",
-                Placement.showsSpeed(prefs()), (box, on) -> {
-                    prefs().edit().putBoolean(Placement.KEY_SHOW_SPEED, on).apply();
-                    changed();
-                });
+    private void buildLook(LinearLayout panel) {
+        LinearLayout sign = ui.card(panel);
         LinearLayout row = ui.row();
-        for (int i = 0; i < SHAPES.length; i++) shapes[i] = shape(i);
+        for (int i = 0; i < SHAPES.length; i++) shapes[i] = shape(SHAPES[i], SHAPE_NAMES[i]);
         ui.share(row, shapes);
-        card.addView(row, ui.below(8));
-        ui.slider(card, "Size", Placement.MIN_SIZE, Placement.MAX_SIZE,
+        sign.addView(row, ui.below(0));
+        sign.addView(note(R.string.shape_note), ui.below(8));
+        ui.slider(sign, getString(R.string.size), Placement.MIN_SIZE, Placement.MAX_SIZE,
                 prefs().getInt(Placement.KEY_SIZE, Placement.DEFAULT_SIZE), value -> save(Placement.KEY_SIZE, value));
-        ui.slider(card, "Opacity", Placement.MIN_OPACITY, 100,
+        ui.slider(sign, getString(R.string.opacity), Placement.MIN_OPACITY, 100,
                 prefs().getInt(Placement.KEY_OPACITY, Placement.DEFAULT_OPACITY), value -> save(Placement.KEY_OPACITY, value));
-        card.addView(ui.button("Reset place and look", false, v -> reset()), ui.below(8));
+
+        LinearLayout colours = ui.card(panel);
+        toggle(colours, R.string.night, R.string.night_detail, Placement.KEY_NIGHT, true);
+        toggle(colours, R.string.alert, R.string.alert_detail, Placement.KEY_ALERT, true);
+        LinearLayout red = ui.row();
+        ui.words(red, getString(R.string.margin), ui.text(getString(R.string.margin_unit), 14, Ui.MUTED));
+        for (int i = 0; i < MARGINS.length; i++) {
+            int margin = MARGINS[i];
+            TextView choice = ui.title(String.valueOf(margin), 16);
+            choice.setGravity(Gravity.CENTER);
+            margins[i] = ui.choice(choice, () -> save(Placement.KEY_MARGIN, margin));
+            LinearLayout.LayoutParams size = new LinearLayout.LayoutParams(ui.dp(58), ui.dp(48));
+            size.setMarginStart(ui.dp(6));
+            red.addView(margins[i], size);
+        }
+        colours.addView(red, ui.below(6));
+
+        LinearLayout more = ui.card(panel);
+        more.addView(note(R.string.touch_help), ui.below(0));
+        more.addView(ui.button(getString(R.string.reset), false,
+                tapped -> confirm(R.string.reset_title, R.string.reset, this::reset)), ui.below(10));
     }
 
     /** A button that shows the shape itself. */
-    private LinearLayout shape(int style) {
+    private View shape(int style, int name) {
         LinearLayout tile = ui.column();
         tile.setGravity(Gravity.CENTER);
-        tile.setPadding(ui.dp(6), ui.dp(10), ui.dp(6), ui.dp(8));
+        tile.setPadding(ui.dp(4), ui.dp(8), ui.dp(4), ui.dp(10));
         SignView sample = new SignView(this);
         sample.setStyle(style);
         sample.set(76, 80);
-        int size = ui.dp(style == SignView.DIAL ? 46 : 32);
-        tile.addView(sample, new LinearLayout.LayoutParams(SignView.width(style, size), SignView.height(style, size)));
-        TextView name = ui.text(SHAPES[style], 13, Ui.TEXT);
-        name.setGravity(Gravity.CENTER);
-        tile.addView(name, ui.below(6));
-        tile.setOnClickListener(v -> {
-            prefs().edit().putInt(Placement.KEY_STYLE, style).putBoolean(Placement.KEY_SHOW_SPEED, true).apply();
-            showSpeed.setChecked(true);
+        int size = ui.dp(style == SignView.LIMIT_ONLY || style == SignView.DIAL ? 60 : 36);
+        LinearLayout stage = ui.row(); // equally high, so the names line up
+        stage.setGravity(Gravity.CENTER);
+        stage.addView(sample, new LinearLayout.LayoutParams(SignView.width(style, size), SignView.height(style, size)));
+        tile.addView(stage, new LinearLayout.LayoutParams(LayoutParams.MATCH_PARENT, ui.dp(78)));
+        TextView label = ui.text(getString(name), 15, Ui.TEXT);
+        label.setGravity(Gravity.CENTER);
+        tile.addView(label, ui.below(4));
+        return ui.choice(tile, () -> {
+            boolean showsSpeed = style != SignView.LIMIT_ONLY;
+            SharedPreferences.Editor edit = prefs().edit().putBoolean(Placement.KEY_SHOW_SPEED, showsSpeed);
+            if (showsSpeed) edit.putInt(Placement.KEY_STYLE, style); // kept, so a long press on the sign returns to it
+            edit.apply();
             changed();
         });
-        return tile;
     }
 
-    private void buildUpdates(LinearLayout column) {
-        LinearLayout card = ui.card(column, "Updates");
-        roadsText = ui.text("", 14, Ui.MUTED);
-        roadsButton = ui.button("Update", false, v -> updateRoads());
-        card.addView(updateRow("Speed limits", roadsText, roadsButton), ui.below(8));
-        appText = ui.text("", 14, Ui.MUTED);
-        appButton = ui.button("Check", false, v -> { if (found == null) checkApp(true); else installApp(); });
-        card.addView(updateRow("App", appText, appButton), ui.below(10));
-        ui.toggle(card, "Update automatically", "Speed limits every 2 weeks, when the screen has internet",
-                prefs().getBoolean(Updater.KEY_AUTO, true),
-                (box, on) -> prefs().edit().putBoolean(Updater.KEY_AUTO, on).apply());
-        roadsText.setText("Map of " + RoadFile.date(this));
-        showApp();
-    }
-
-    private View updateRow(String title, TextView detail, TextView button) {
-        LinearLayout row = ui.row(), words = ui.column();
-        words.addView(ui.text(title, 16, Ui.TEXT));
-        words.addView(detail);
-        row.addView(words, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1));
-        row.addView(button);
-        return row;
-    }
-
-    private void buildLog(LinearLayout column) {
-        LinearLayout card = ui.card(column, "Drive log");
-        ui.toggle(card, "Record my drives", "To find roads with a wrong limit. Stays on this screen until you share it.",
-                prefs().getBoolean(DriveLog.KEY_ON, false),
-                (box, on) -> prefs().edit().putBoolean(DriveLog.KEY_ON, on).apply());
-        card.addView(ui.text("Wrong limit? Tap the sign twice there: it hides, comes back, and the place is marked.",
-                13, Ui.MUTED), ui.below(4));
+    private void buildPlace(LinearLayout panel) {
+        LinearLayout card = ui.card(panel);
         LinearLayout row = ui.row();
-        logButton = ui.button("Save and share", false, v -> shareLog());
-        ui.share(row, logButton, ui.button("Delete the log", false, v -> {
-            DriveLog.delete(this);
-            toast("Drive log deleted");
-        }));
-        card.addView(row, ui.below(10));
+        fullTab = ui.title(getString(R.string.full_map), 15);
+        splitTab = ui.title(getString(R.string.split_screen), 15);
+        for (TextView tab : new TextView[]{fullTab, splitTab}) {
+            tab.setGravity(Gravity.CENTER);
+            tab.setMinHeight(ui.dp(48));
+            ui.choice(tab, () -> showLayout(tab == splitTab));
+        }
+        ui.share(row, fullTab, splitTab);
+        card.addView(row, ui.below(0));
+        preview = new PreviewView(this, prefs(), this::changed);
+        preview.setBackground(ui.shape(Ui.RAISED, 14));
+        LinearLayout.LayoutParams middle = ui.below(10);
+        middle.gravity = Gravity.CENTER_HORIZONTAL;
+        card.addView(preview, middle);
+        card.addView(note(R.string.drag_help), ui.below(8));
+        card.addView(ui.button(getString(R.string.place_real), false, tapped -> placeOnScreen()), ui.below(10));
+        LinearLayout follow = ui.card(panel);
+        toggle(follow, R.string.follow, R.string.follow_detail, Placement.KEY_FOLLOW_SPLIT, true);
+        splitState = ui.text("", 14, Ui.MUTED);
+        follow.addView(splitState, ui.below(2));
+        showLayout(previewSplit);
     }
 
-    private void buildAbout(LinearLayout column) {
-        column.addView(ui.text("Tap the sign over CarPlay to hide it and tap the dot to bring it back. Press and hold "
-                + "it to add or remove your speed.\n\nLimits come from a map and can be missing or out of date. The road "
-                + "sign always wins.\n\nMap data © OpenStreetMap contributors (ODbL), openstreetmap.org/copyright",
-                13, Ui.MUTED), ui.below(4));
+    private void buildLog(LinearLayout panel) {
+        LinearLayout card = ui.card(panel);
+        toggle(card, R.string.log_on, R.string.log_on_detail, DriveLog.KEY_ON, false);
+        card.addView(note(R.string.log_help), ui.below(8));
+        LinearLayout row = ui.row();
+        logButton = ui.button(getString(R.string.log_share), true, tapped -> shareLog());
+        ui.share(row, logButton, ui.button(getString(R.string.log_delete), false,
+                tapped -> confirm(R.string.log_delete_title, R.string.delete, () -> {
+                    DriveLog.delete(this);
+                    toast(R.string.log_deleted);
+                })));
+        card.addView(row, ui.below(12));
+    }
+
+    private void toggle(LinearLayout card, int name, int detail, String key, boolean byDefault) {
+        ui.toggle(card, getString(name), getString(detail), prefs().getBoolean(key, byDefault), (box, on) -> {
+            prefs().edit().putBoolean(key, on).apply();
+            changed();
+        });
+    }
+
+    private TextView note(int text) {
+        return ui.text(getString(text), 14, Ui.MUTED);
     }
 
     // ---- state
@@ -270,33 +339,23 @@ public final class MainActivity extends Activity {
         SpeedService service = SpeedService.get();
         boolean located = granted(Manifest.permission.ACCESS_FINE_LOCATION) && (Build.VERSION.SDK_INT < 29
                 || granted(Manifest.permission.ACCESS_BACKGROUND_LOCATION));
+        boolean isSetUp = located && service != null;
         locationRow.setVisibility(located ? View.GONE : View.VISIBLE);
         serviceRow.setVisibility(service != null ? View.GONE : View.VISIBLE);
-        setup.setVisibility(located && service != null ? View.GONE : View.VISIBLE);
+        setup.setVisibility(isSetUp ? View.GONE : View.VISIBLE);
+        hero.show(service, isSetUp, mapDate);
+        tabs[UPDATES].setText(getString(R.string.tab_updates) + (updates.hasNewApp() ? " •" : ""));
 
-        String now;
-        boolean good = false;
-        if (!located || service == null) now = "Setup needed";
-        else if (!service.roadsReady()) now = "Loading limits…";
-        else if (service.fixAge() < 0) now = "Waiting for GPS";
-        else if (service.fixAge() > 10) now = "GPS lost";
-        else {
-            good = true;
-            now = service.currentLimit() == RoadLimits.UNKNOWN ? "Ready" : "This road: " + service.currentLimit();
-        }
-        status.setText(now);
-        status.setTextColor(good ? Ui.GOOD : Ui.WARN);
-
-        Boolean split = service == null ? null : service.splitNow();
-        splitState.setText(split == null ? "Not detected yet. Needs the patched DiPlay, with CarPlay open."
-                : "Working. CarPlay is now on " + (split ? "the split screen." : "the full map."));
-        splitState.setTextColor(split == null ? Ui.MUTED : Ui.GOOD);
-        // A long press on the sign changes this too.
-        boolean speed = Placement.showsSpeed(prefs());
-        if (showSpeed.isChecked() != speed) showSpeed.setChecked(speed);
-        for (int i = 0; i < shapes.length; i++) {
-            ui.select(shapes[i], speed && i == Placement.speedStyle(prefs()));
-            shapes[i].setAlpha(speed ? 1 : 0.5f);
+        boolean isSeen = service != null && service.splitNow() != null;
+        splitState.setText(isSeen ? R.string.follow_works : R.string.follow_unseen);
+        splitState.setTextColor(isSeen ? Ui.GOOD : Ui.MUTED);
+        // A long press on the sign changes the shape too.
+        int style = Placement.style(prefs()), margin = Placement.margin(prefs());
+        for (int i = 0; i < shapes.length; i++) ui.select(shapes[i], SHAPES[i] == style);
+        for (int i = 0; i < margins.length; i++) {
+            ui.select(margins[i], MARGINS[i] == margin);
+            margins[i].setEnabled(margin != Alarm.OFF);
+            margins[i].setAlpha(margin == Alarm.OFF ? 0.4f : 1);
         }
     }
 
@@ -319,22 +378,50 @@ public final class MainActivity extends Activity {
     }
 
     private void reset() {
-        prefs().edit().remove("x").remove("y").remove("xSplit").remove("ySplit").remove(Placement.KEY_STYLE)
-                .remove(Placement.KEY_SHOW_SPEED).remove(Placement.KEY_SIZE).remove(Placement.KEY_OPACITY)
-                .remove(Placement.KEY_FOLLOW_SPLIT).remove(Placement.KEY_MINIMIZED).apply();
+        Placement.reset(prefs());
+        page.removeCallbacks(tick);
         build();
         changed();
+        page.postDelayed(tick, REFRESH_MS);
     }
 
     private void placeOnScreen() {
-        if (SpeedService.get() == null) toast("Finish the setup first");
+        if (SpeedService.get() == null) toast(R.string.finish_setup_first);
         else {
             SpeedService.get().preview();
-            toast("Open CarPlay and drag the sign");
+            toast(R.string.place_real_toast);
         }
     }
 
-    // ---- permissions
+    private void shareLog() {
+        if (DriveLog.isEmpty(this)) {
+            toast(R.string.log_empty);
+            return;
+        }
+        Task.run(this, logButton, R.string.log_saving, () -> DriveLog.export(this), file -> {
+            toast(R.string.log_saved);
+            startActivity(Intent.createChooser(new Intent(Intent.ACTION_SEND).setType("text/csv")
+                            .putExtra(Intent.EXTRA_STREAM, file).addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION),
+                    getString(R.string.log_share_title)));
+        }, () -> toast(R.string.log_failed));
+    }
+
+    /** Map date of the limits in use, in words. */
+    String mapDate() {
+        return mapDate;
+    }
+
+    void readMapDate() {
+        String date = RoadFile.date(this);
+        try {
+            mapDate = LocalDate.parse(date).format(DateTimeFormatter.ofPattern("d MMMM yyyy",
+                    getResources().getConfiguration().getLocales().get(0)));
+        } catch (DateTimeParseException odd) {
+            mapDate = date;
+        }
+    }
+
+    // ---- permissions and messages
 
     private boolean granted(String permission) {
         return checkSelfPermission(permission) == PackageManager.PERMISSION_GRANTED;
@@ -345,114 +432,43 @@ public final class MainActivity extends Activity {
                 Manifest.permission.ACCESS_BACKGROUND_LOCATION}, 1);
     }
 
+    /** After "don't ask again" Android refuses without asking, so the driver is taken to where it can be allowed. */
+    @Override
+    public void onRequestPermissionsResult(int request, String[] permissions, int[] results) {
+        for (int i = 0; i < results.length; i++) {
+            if (results[i] == PackageManager.PERMISSION_GRANTED || shouldShowRequestPermissionRationale(permissions[i])) continue;
+            toast(R.string.setup_location_detail);
+            startActivity(new Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.parse("package:" + getPackageName())));
+            return;
+        }
+    }
+
     private void openAccessibility() {
         try {
             startActivity(new Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS));
         } catch (ActivityNotFoundException missing) {
-            toast("Open Settings → Accessibility → Speed Limit over CarPlay");
+            toast(R.string.accessibility_path);
         }
     }
 
-    // ---- updates
-
-    private interface Work<T> { T run() throws IOException; }
-
-    private interface Done<T> { void with(T result); }
-
-    /** {@code failure} is shown when it goes wrong; null keeps quiet. */
-    private <T> void inBackground(TextView button, String busy, String failure, Work<T> work, Done<T> done) {
-        CharSequence label = button.getText();
-        button.setText(busy);
-        button.setEnabled(false);
-        new Thread(() -> {
-            try {
-                T result = work.run();
-                runOnUiThread(() -> { restore(button, label); done.with(result); });
-            } catch (IOException | RuntimeException error) {
-                Log.w("SpeedLimit", "Failed: " + busy, error);
-                runOnUiThread(() -> {
-                    restore(button, label);
-                    if (failure != null) toast(failure);
-                });
-            }
-        }, "update").start();
-    }
-
-    private static void restore(TextView button, CharSequence label) {
-        button.setText(label);
-        button.setEnabled(true);
-    }
-
-    private void shareLog() {
-        if (DriveLog.isEmpty(this)) {
-            toast("Nothing recorded yet");
-            return;
-        }
-        inBackground(logButton, "Saving…", "Could not save the log", () -> DriveLog.export(this), file -> {
-            toast("Saved in Download/SpeedLimit");
-            startActivity(Intent.createChooser(new Intent(Intent.ACTION_SEND).setType("text/csv")
-                    .putExtra(Intent.EXTRA_STREAM, file).addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION), "Share the drive log"));
-        });
-    }
-
-    private void updateRoads() {
-        inBackground(roadsButton, "Updating…", OFFLINE, updater::updateRoads, newer -> {
-            roadsText.setText("Map of " + RoadFile.date(this) + (newer ? ", just updated" : ", already the newest"));
-            if (newer && SpeedService.get() != null) SpeedService.get().loadRoads();
-        });
-    }
-
-    private void checkApp(boolean loud) {
-        inBackground(appButton, "Checking…", loud ? OFFLINE : null, updater::findApp, update -> {
-            found = update;
-            showApp();
-            if (update == null && loud) appText.setText(versionName() + ", already the newest");
-        });
-    }
-
-    private void showApp() {
-        appText.setText(found == null ? "Version " + versionName()
-                : "Version " + found.name + " is ready" + (found.notes.isEmpty() ? "" : "\n" + found.notes));
-        appButton.setText(found == null ? "Check" : "Install");
-    }
-
-    private void installApp() {
-        if (!getPackageManager().canRequestPackageInstalls()) {
-            toast("Allow Speed Limit to install apps, then come back");
-            try {
-                startActivity(new Intent(Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES, Uri.parse("package:" + getPackageName())));
-            } catch (ActivityNotFoundException missing) {
-                toast("Allow it in Settings → Apps → Special access → Install unknown apps");
-            }
-            return;
-        }
-        Updater.AppUpdate update = found;
-        inBackground(appButton, "Downloading…", OFFLINE, () -> { updater.installApp(update); return true; }, ok -> { });
-    }
-
-    /** Android answers an install here: first to ask the driver, then with the result. */
-    @Override
-    protected void onNewIntent(Intent intent) {
-        super.onNewIntent(intent);
-        if (!Updater.ACTION_INSTALL_STATUS.equals(intent.getAction())) return;
-        int code = intent.getIntExtra(PackageInstaller.EXTRA_STATUS, PackageInstaller.STATUS_FAILURE);
-        if (code == PackageInstaller.STATUS_PENDING_USER_ACTION) {
-            Intent ask = intent.getParcelableExtra(Intent.EXTRA_INTENT);
-            if (ask != null) startActivity(ask);
-        } else if (code != PackageInstaller.STATUS_SUCCESS && code != PackageInstaller.STATUS_FAILURE_ABORTED) {
-            toast("Not installed: " + intent.getStringExtra(PackageInstaller.EXTRA_STATUS_MESSAGE));
+    private void confirm(int question, int yes, Runnable action) {
+        AlertDialog dialog = new AlertDialog.Builder(this).setMessage(question)
+                .setPositiveButton(yes, (asked, which) -> action.run())
+                .setNegativeButton(R.string.cancel, null).create();
+        dialog.getWindow().getDecorView().setLayoutDirection(page.getLayoutDirection());
+        dialog.getWindow().setBackgroundDrawable(new InsetDrawable(ui.shape(Ui.RAISED, 20), ui.dp(16)));
+        dialog.show();
+        for (int button : new int[]{AlertDialog.BUTTON_POSITIVE, AlertDialog.BUTTON_NEGATIVE}) {
+            dialog.getButton(button).setTextSize(17);
+            dialog.getButton(button).setMinHeight(ui.dp(56));
         }
     }
 
-    private String versionName() {
-        try {
-            return getPackageManager().getPackageInfo(getPackageName(), 0).versionName;
-        } catch (PackageManager.NameNotFoundException impossible) {
-            throw new IllegalStateException(impossible);
-        }
+    void toast(int message) {
+        toast(getString(message));
     }
 
-    private void toast(String message) {
+    void toast(String message) {
         Toast.makeText(this, message, Toast.LENGTH_LONG).show();
     }
 }

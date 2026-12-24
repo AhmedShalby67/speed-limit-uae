@@ -50,7 +50,7 @@ public final class SpeedService extends AccessibilityService implements Location
     /** Sent by the patched DiPlay, which can see whether CarPlay shows one app or the split screen. */
     private static final String ACTION_LAYOUT = "com.shalaboka.speedlimit.LAYOUT";
     private static final long LAYOUT_KNOWN_MS = 60_000;
-    private static final float MOVING_KMH = 5;
+    static final float MOVING_KMH = 5;
     private static final long STOPPED_HIDE_MS = 15_000;
     private static final long FIX_LOST_MS = 5_000;
     private static final long PREVIEW_MS = 20_000;
@@ -65,6 +65,7 @@ public final class SpeedService extends AccessibilityService implements Location
     private final Runnable hide = () -> { if (sign != null) sign.setVisibility(View.GONE); };
     private final Runnable endPreview = this::endPreview;
     private volatile RoadLimits roads;
+    private volatile boolean roadsFailed;
     private DriveLog log;
     // ponytail: assumed true until the first screen change, so a restart mid-drive still shows the sign.
     private boolean carPlayInFront = true;
@@ -76,6 +77,7 @@ public final class SpeedService extends AccessibilityService implements Location
     private long lastUpdateTry = -RETRY_UPDATE_MS;
     private float grabX;
     private float grabY;
+    private int speedNow;
     private int shownLimit;
     private int candidate;
     private int candidateFixes;
@@ -88,7 +90,7 @@ public final class SpeedService extends AccessibilityService implements Location
     protected void onServiceConnected() {
         instance = this;
         if (log == null) log = new DriveLog(this);
-        startForeground(1, serviceNotification());
+        showNotification();
         if (sign == null) {
             sign = new SignView(this);
             sign.setVisibility(View.GONE);
@@ -157,6 +159,7 @@ public final class SpeedService extends AccessibilityService implements Location
         long now = SystemClock.elapsedRealtime();
         lastFix = now;
         float kmh = fix.getSpeed() * 3.6f;
+        speedNow = Math.round(kmh);
         if (kmh >= MOVING_KMH) {
             lastMoving = now;
             if (roads != null && fix.hasBearing()) {
@@ -170,6 +173,7 @@ public final class SpeedService extends AccessibilityService implements Location
             hide.run();
             return;
         }
+        sign.setNight(Sun.isDown(fix.getLatitude(), fix.getLongitude(), fix.getTime()));
         sign.set(Math.round(kmh), shownLimit);
         sign.setVisibility(sign.hasContent() ? View.VISIBLE : View.GONE);
         // A tunnel or a lost signal must not leave an old speed on screen.
@@ -188,7 +192,9 @@ public final class SpeedService extends AccessibilityService implements Location
         new Thread(() -> {
             try {
                 roads = RoadFile.load(this);
+                roadsFailed = false;
             } catch (IOException | RuntimeException error) {
+                roadsFailed = true;
                 Log.e(TAG, "Could not load the speed limits", error);
             }
         }, "roads").start();
@@ -224,13 +230,15 @@ public final class SpeedService extends AccessibilityService implements Location
         params.x = window.left;
         params.y = window.top;
         params.alpha = prefs().getInt(Placement.KEY_OPACITY, Placement.DEFAULT_OPACITY) / 100f;
-        sign.setStyle(Placement.style(prefs()));
+        sign.setLook(prefs());
         return params;
     }
 
     /** Draws the sign with the current settings right away. */
     void refresh() {
-        if (sign != null) apply(layout());
+        if (sign == null) return;
+        apply(layout());
+        if (SystemClock.elapsedRealtime() >= previewUntil) sign.setMinimized(prefs().getBoolean(Placement.KEY_MINIMIZED, false));
     }
 
     private void apply(WindowManager.LayoutParams params) {
@@ -269,12 +277,12 @@ public final class SpeedService extends AccessibilityService implements Location
             grabY = event.getRawY();
         } else if (event.getAction() == MotionEvent.ACTION_UP && Math.hypot(event.getRawX() - grabX,
                 event.getRawY() - grabY) < view.getWidth() / 2f) {
-            log.tap(shownLimit);
             boolean minimized = prefs().getBoolean(Placement.KEY_MINIMIZED, false);
             if (!minimized && event.getEventTime() - event.getDownTime() >= LONG_PRESS_MS) {
                 prefs().edit().putBoolean(Placement.KEY_SHOW_SPEED, !Placement.showsSpeed(prefs())).apply();
                 refresh();
             } else {
+                log.tap(shownLimit);
                 prefs().edit().putBoolean(Placement.KEY_MINIMIZED, !minimized).apply();
                 sign.setMinimized(!minimized);
             }
@@ -323,8 +331,8 @@ public final class SpeedService extends AccessibilityService implements Location
             if (!updater.appDue()) return;
             Updater.AppUpdate app = updater.findApp();
             if (app != null) getSystemService(NotificationManager.class).notify(2, updateNotification(app));
-        } catch (IOException offline) {
-            Log.w(TAG, "Update check failed; will try again later", offline);
+        } catch (IOException | RuntimeException failed) {
+            Log.w(TAG, "Update check failed; will try again later", failed);
         }
     }
 
@@ -335,12 +343,20 @@ public final class SpeedService extends AccessibilityService implements Location
         return lastFix == 0 ? -1 : (SystemClock.elapsedRealtime() - lastFix) / 1000;
     }
 
+    int currentSpeed() {
+        return speedNow;
+    }
+
     int currentLimit() {
         return shownLimit;
     }
 
     boolean roadsReady() {
         return roads != null;
+    }
+
+    boolean roadsFailed() {
+        return roads == null && roadsFailed;
     }
 
     /** Null until the patched DiPlay has reported a layout in the last minute. */
@@ -352,31 +368,37 @@ public final class SpeedService extends AccessibilityService implements Location
         return getSharedPreferences(PREFS, MODE_PRIVATE);
     }
 
+    /** Also after a change of language. */
+    void showNotification() {
+        startForeground(1, serviceNotification());
+    }
+
     private Notification serviceNotification() {
         getSystemService(NotificationManager.class).createNotificationChannel(
-                new NotificationChannel(CHANNEL_SERVICE, "Speed Limit", NotificationManager.IMPORTANCE_MIN));
+                new NotificationChannel(CHANNEL_SERVICE, getString(R.string.app_name), NotificationManager.IMPORTANCE_MIN));
         return new Notification.Builder(this, CHANNEL_SERVICE)
                 .setSmallIcon(R.drawable.ic_status)
-                .setContentTitle("Speed Limit is on")
-                .setContentIntent(openApp())
+                .setContentTitle(Language.wrap(this).getString(R.string.service_on))
+                .setContentIntent(openApp(Intent.ACTION_MAIN))
                 .setOngoing(true)
                 .build();
     }
 
     private Notification updateNotification(Updater.AppUpdate app) {
+        Context words = Language.wrap(this);
         getSystemService(NotificationManager.class).createNotificationChannel(
-                new NotificationChannel(CHANNEL_UPDATES, "New versions", NotificationManager.IMPORTANCE_DEFAULT));
+                new NotificationChannel(CHANNEL_UPDATES, words.getString(R.string.new_versions), NotificationManager.IMPORTANCE_DEFAULT));
         return new Notification.Builder(this, CHANNEL_UPDATES)
                 .setSmallIcon(R.drawable.ic_status)
-                .setContentTitle("Speed Limit " + app.name + " is ready")
-                .setContentText("Tap to install")
-                .setContentIntent(openApp())
+                .setContentTitle(words.getString(R.string.version_ready, app.name))
+                .setContentText(words.getString(R.string.tap_to_install))
+                .setContentIntent(openApp(MainActivity.ACTION_SHOW_UPDATE))
                 .setAutoCancel(true)
                 .build();
     }
 
-    private PendingIntent openApp() {
-        return PendingIntent.getActivity(this, 0, new Intent(this, MainActivity.class), 0);
+    private PendingIntent openApp(String action) {
+        return PendingIntent.getActivity(this, 0, new Intent(this, MainActivity.class).setAction(action), 0);
     }
 
     // Called by Android 10 and older; abstract there.

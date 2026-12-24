@@ -12,7 +12,6 @@ import java.io.FileInputStream;
 import java.io.FileOutputStream;
 import java.io.IOException;
 import java.io.InputStream;
-import java.io.OutputStream;
 import java.nio.ByteBuffer;
 import java.nio.channels.FileChannel;
 import java.nio.charset.StandardCharsets;
@@ -38,39 +37,56 @@ final class RoadFile {
         return info(context, true, "version").compareTo(info(context, false, "version")) > 0;
     }
 
-    static RoadLimits load(Context context) throws IOException {
+    static synchronized RoadLimits load(Context context) throws IOException {
         File file = new File(context.getFilesDir(), BIN);
         if (usesDownload(context)) {
             try {
-                return open(file);
+                RoadLimits limits = open(file);
+                dropBuiltIn(context, null);
+                return limits;
             } catch (IOException | RuntimeException damaged) {
                 Log.w("SpeedLimit", "Downloaded speed limits are damaged; using the built-in ones", damaged);
+                // Forgotten, so its date is not shown and the next check downloads it again.
+                if (!new File(context.getFilesDir(), INFO).delete()) Log.w("SpeedLimit", "Could not forget the download");
             }
         }
         File builtIn = new File(context.getCacheDir(), "built-in-" + info(context, false, "version") + ".bin");
         if (!builtIn.exists()) {
             File part = new File(context.getCacheDir(), "built-in.part");
-            try (InputStream in = context.getAssets().open(BIN); OutputStream out = new FileOutputStream(part)) {
+            try (InputStream in = context.getAssets().open(BIN); FileOutputStream out = new FileOutputStream(part)) {
                 Updater.copy(in, out, MAX_BYTES);
+                out.getFD().sync();
             }
             if (!part.renameTo(builtIn)) throw new IOException("could not store the speed limits");
         }
+        dropBuiltIn(context, builtIn);
         return open(builtIn);
+    }
+
+    /** Each version of the app unpacks its own 15 MB; the ones it no longer needs go. */
+    private static void dropBuiltIn(Context context, File keep) {
+        File[] old = context.getCacheDir().listFiles((dir, name) -> name.startsWith("built-in-"));
+        if (old == null) return;
+        for (File file : old) {
+            if (!file.equals(keep) && !file.delete()) Log.w("SpeedLimit", "Could not delete " + file);
+        }
     }
 
     /** Checks a new file before it replaces the old one, so a bad download changes nothing. */
     static void install(Context context, InputStream in, JSONObject info) throws IOException {
         File part = new File(context.getFilesDir(), BIN + ".part");
-        try (OutputStream out = new FileOutputStream(part)) {
+        try (FileOutputStream out = new FileOutputStream(part)) {
             Updater.copy(in, out, MAX_BYTES);
+            out.getFD().sync(); // the head unit loses power with the car
         }
         open(part);
         File infoFile = new File(context.getFilesDir(), INFO);
         // Without its info file the download is ignored, so a power cut between the steps is harmless.
         if (infoFile.exists() && !infoFile.delete()) throw new IOException("could not replace " + INFO);
         if (!part.renameTo(new File(context.getFilesDir(), BIN))) throw new IOException("could not replace " + BIN);
-        try (OutputStream out = new FileOutputStream(infoFile)) {
+        try (FileOutputStream out = new FileOutputStream(infoFile)) {
             out.write(info.toString().getBytes(StandardCharsets.UTF_8));
+            out.getFD().sync();
         }
     }
 

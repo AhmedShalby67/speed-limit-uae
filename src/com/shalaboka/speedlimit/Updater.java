@@ -29,11 +29,10 @@ import java.util.zip.GZIPInputStream;
 /** Gets new speed limits and new versions of the app from the project's GitHub releases. Never on the main thread. */
 final class Updater {
     static final String KEY_AUTO = "autoUpdate";
-    static final String ACTION_INSTALL_STATUS = "com.shalaboka.speedlimit.INSTALL_STATUS";
 
     private static final String TAG = "SpeedLimit";
     private static final String RELEASES = "https://github.com/AhmedShalby67/speed-limit-uae/releases/";
-    private static final String KEY_ROADS_CHECKED = "roadsChecked", KEY_APP_CHECKED = "appChecked";
+    private static final String KEY_ROADS_CHECKED = "roadsChecked", KEY_APP_CHECKED = "appChecked", KEY_APP_LATEST = "appLatest";
     private static final long ROADS_EVERY_MS = TimeUnit.DAYS.toMillis(14), APP_EVERY_MS = TimeUnit.DAYS.toMillis(1);
     private static final int TIMEOUT_MS = 20_000;
     private static final int MAX_JSON = 64 * 1024;
@@ -76,7 +75,13 @@ final class Updater {
     }
 
     /** Downloads newer speed limits. Returns false when the installed ones are already the newest. */
-    synchronized boolean updateRoads() throws IOException {
+    boolean updateRoads() throws IOException {
+        synchronized (Updater.class) { // the service and the settings screen each have their own Updater
+            return updateRoadsAlone();
+        }
+    }
+
+    private boolean updateRoadsAlone() throws IOException {
         JSONObject latest = json(RELEASES + "download/roads/roads.json");
         try {
             boolean newer = latest.getString("version").compareTo(RoadFile.version(context)) > 0;
@@ -99,18 +104,39 @@ final class Updater {
     /** The newer version on GitHub, or null. */
     AppUpdate findApp() throws IOException {
         try {
-            AppUpdate update = new AppUpdate(json(RELEASES + "latest/download/app.json"));
-            prefs.edit().putLong(KEY_APP_CHECKED, System.currentTimeMillis()).apply();
+            JSONObject latest = json(RELEASES + "latest/download/app.json");
+            AppUpdate update = new AppUpdate(latest);
+            prefs.edit().putLong(KEY_APP_CHECKED, System.currentTimeMillis())
+                    .putString(KEY_APP_LATEST, latest.toString()).apply();
             return update.code > version() ? update : null;
         } catch (JSONException broken) {
             throw new IOException("bad app.json", broken);
         }
     }
 
+    /** What the last check found, whoever made it: a newer version, or null. */
+    AppUpdate knownApp() {
+        String latest = prefs.getString(KEY_APP_LATEST, null);
+        if (latest == null) return null;
+        try {
+            AppUpdate update = new AppUpdate(new JSONObject(latest));
+            return update.code > version() ? update : null;
+        } catch (JSONException broken) {
+            Log.w(TAG, "Ignoring the saved version", broken);
+            return null;
+        }
+    }
+
     /** Downloads the version and hands it to Android, which asks the driver and refuses another signer. */
-    synchronized void installApp(AppUpdate update) throws IOException {
+    void installApp(AppUpdate update) throws IOException {
+        synchronized (Updater.class) {
+            installAppAlone(update);
+        }
+    }
+
+    private void installAppAlone(AppUpdate update) throws IOException {
         File apk = new File(context.getCacheDir(), "update.apk");
-        download(RELEASES + "latest/download/" + update.file, apk, update.sha256);
+        download(RELEASES + "download/v" + update.name + "/" + update.file, apk, update.sha256);
         PackageInstaller installer = context.getPackageManager().getPackageInstaller();
         PackageInstaller.SessionParams params =
                 new PackageInstaller.SessionParams(PackageInstaller.SessionParams.MODE_FULL_INSTALL);
@@ -121,9 +147,12 @@ final class Updater {
                 copy(in, out, MAX_FILE);
                 session.fsync(out);
             }
-            Intent status = new Intent(context, MainActivity.class).setAction(ACTION_INSTALL_STATUS);
-            session.commit(PendingIntent.getActivity(context, id, status, PendingIntent.FLAG_UPDATE_CURRENT)
+            Intent status = new Intent(context, InstallReceiver.class);
+            session.commit(PendingIntent.getBroadcast(context, id, status, PendingIntent.FLAG_UPDATE_CURRENT)
                     .getIntentSender());
+        } catch (IOException | RuntimeException failed) {
+            installer.abandonSession(id); // or its copy of the app stays on the head unit
+            throw failed;
         } finally {
             delete(apk);
         }
