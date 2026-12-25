@@ -37,7 +37,7 @@ The accessibility service learns which screen is open, not what is on it (`canRe
 
 [A workflow](.github/workflows/roads.yml) builds them on the 1st and 15th of each month from
 [OpenStreetMap](https://www.openstreetmap.org/copyright), plus [corrections](data/corrections.json) for officially
-announced changes that are not on the map yet. A correction needs an official or press source, and stops by itself once
+announced changes that are not on the map yet. A correction needs an official or press source, or a driver's report, and stops by itself once
 the map is updated. Wrong limit? [Open an issue](../../issues) with the road and what its sign says.
 `tools/read_log.py` explains a log: what the sign did, each road, the limit shown, and the places marked by tapping the sign.
 

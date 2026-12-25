@@ -60,7 +60,7 @@ def cells(x1, y1, x2, y2):
 def load_corrections(today):
     rules = json.loads((DATA / "corrections.json").read_text())
     for r in rules:
-        assert r["source"].startswith("https://") and 5 <= r["limit"] <= 160 and ("name" in r) != ("ref" in r), r["id"]
+        assert r["source"].startswith(("https://", "driver report")) and 5 <= r["limit"] <= 160 and ("name" in r) != ("ref" in r), r["id"]
         assert r["box"][0] < r["box"][2] and r["box"][1] < r["box"][3], r["id"]
     return [r for r in rules if r["since"] <= today < r.get("until", "9999")]
 
