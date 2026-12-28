@@ -1,0 +1,31 @@
+# Copies the newest limits and app to the branch "latest", where the web page on a phone may read them
+# (assets/update.html). The branch always has one commit, so it does not grow.
+name: Files for the phone
+on:
+  release:
+    types: [published]
+  workflow_run:
+    workflows: ["Speed limits"]
+    types: [completed]
+  workflow_dispatch:
+permissions:
+  contents: write
+concurrency:
+  group: phone
+jobs:
+  copy:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    env: { GH_TOKEN: "${{ github.token }}", GH_REPO: "${{ github.repository }}" }
+    steps:
+      - run: |
+          mkdir files && cd files
+          gh release download roads -p roads.json -p roads.bin.gz
+          gh release download -p app.json -p '*.apk'
+          echo "$(jq -r .sha256 roads.json)  roads.bin.gz" | sha256sum -c
+          echo "$(jq -r .sha256 app.json)  $(jq -r .file app.json)" | sha256sum -c
+          git init -q -b latest
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add . && git commit -qm "chore: newest limits and app"
+          git push -qf "https://x-access-token:$GH_TOKEN@github.com/$GH_REPO.git" latest

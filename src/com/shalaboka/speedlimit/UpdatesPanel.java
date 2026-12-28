@@ -9,6 +9,9 @@ import android.provider.Settings;
 import android.widget.LinearLayout;
 import android.widget.TextView;
 
+import java.io.IOException;
+import java.time.LocalDate;
+
 /** The Updates tab: newer speed limits, newer versions of the app, and what the limits are worth. */
 final class UpdatesPanel {
     private final MainActivity screen;
@@ -31,6 +34,8 @@ final class UpdatesPanel {
         appText = ui.text("", 14, Ui.MUTED);
         appButton = ui.button("", false, tapped -> { if (found == null) checkApp(true); else installApp(); });
         row(card, R.string.app, appText, appButton);
+        row(card, R.string.phone, ui.text(screen.getString(R.string.phone_detail), 14, Ui.MUTED),
+                ui.button(screen.getString(R.string.phone_code), true, tapped -> fromPhone()));
         ui.toggle(card, screen.getString(R.string.auto_update), screen.getString(R.string.auto_update_detail),
                 prefs.getBoolean(Updater.KEY_AUTO, true),
                 (box, on) -> prefs.edit().putBoolean(Updater.KEY_AUTO, on).apply());
@@ -62,11 +67,29 @@ final class UpdatesPanel {
     }
 
     private void updateRoads() {
-        Task.run(screen, roadsButton, R.string.updating, updater::updateRoads, isNewer -> {
-            screen.readMapDate();
-            roadsText.setText(screen.getString(isNewer ? R.string.roads_updated : R.string.roads_newest, screen.mapDate()));
-            if (isNewer && SpeedService.get() != null) SpeedService.get().loadRoads();
-        }, () -> screen.toast(R.string.offline));
+        Task.run(screen, roadsButton, R.string.updating, updater::updateRoads, this::showRoads, this::sayWhy);
+    }
+
+    private void showRoads(boolean isNewer) {
+        screen.readMapDate();
+        roadsText.setText(screen.getString(isNewer ? R.string.roads_updated : R.string.roads_newest, screen.mapDate()));
+        if (isNewer && SpeedService.get() != null) SpeedService.get().loadRoads();
+    }
+
+    /** With a clock before the date of its own map, the head unit trusts no web site. */
+    private void sayWhy() {
+        boolean isClockWrong = LocalDate.now().toString().compareTo(RoadFile.date(screen)) < 0;
+        screen.toast(isClockWrong ? R.string.clock_wrong : R.string.offline);
+    }
+
+    private void fromPhone() {
+        if (asksToInstall()) return;
+        try {
+            CodePage.show(screen, ui, new UpdateServer(screen, updater, () -> screen.runOnUiThread(() -> showRoads(true))),
+                    R.string.phone_steps);
+        } catch (IOException failed) {
+            screen.toast(R.string.log_no_network);
+        }
     }
 
     /** {@code isAsked} is false for the daily check, which keeps quiet when there is no internet. */
@@ -76,7 +99,7 @@ final class UpdatesPanel {
             found = update;
             showApp();
             if (update == null && isAsked) appText.setText(screen.getString(R.string.version_newest, versionName()));
-        }, () -> { if (isAsked) screen.toast(R.string.offline); });
+        }, () -> { if (isAsked) sayWhy(); });
     }
 
     private void showApp() {
@@ -86,19 +109,24 @@ final class UpdatesPanel {
     }
 
     private void installApp() {
-        if (!screen.getPackageManager().canRequestPackageInstalls()) {
-            screen.toast(R.string.allow_installs);
-            try {
-                screen.startActivity(new Intent(Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES,
-                        Uri.parse("package:" + screen.getPackageName())));
-            } catch (ActivityNotFoundException missing) {
-                screen.toast(R.string.allow_installs_path);
-            }
-            return;
-        }
+        if (asksToInstall()) return;
         Updater.AppUpdate update = found;
         Task.run(screen, appButton, R.string.downloading, () -> { updater.installApp(update); return update; },
-                handedOver -> {}, () -> screen.toast(R.string.offline));
+                handedOver -> {}, this::sayWhy);
+    }
+
+    /** True when the driver was sent to allow installs first. */
+    private boolean asksToInstall() {
+        if (screen.getPackageManager().canRequestPackageInstalls()) return false;
+        try {
+            screen.startActivity(new Intent(Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES,
+                    Uri.parse("package:" + screen.getPackageName())));
+            screen.toast(R.string.allow_installs);
+            return true;
+        } catch (ActivityNotFoundException missing) {
+            screen.toast(R.string.allow_installs_path);
+            return false; // the limits need no permission, and Android asks again for the app
+        }
     }
 
     private String versionName() {

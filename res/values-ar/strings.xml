@@ -65,11 +65,11 @@
     <string name="check">فحص</string>
     <string name="install">تثبيت</string>
     <string name="auto_update">تحديث تلقائي</string>
-    <string name="auto_update_detail">سرعات الطرق كل أسبوعين، ونسخ التطبيق الجديدة، لما الشاشة يبقى عليها نت</string>
+    <string name="auto_update_detail">بيدوّر على سرعات ونسخ جديدة كل يوم الشاشة يبقى عليها نت</string>
     <string name="updating">بيتحدّث…</string>
     <string name="checking">بيفحص…</string>
     <string name="downloading">بينزّل…</string>
-    <string name="offline">مانفعش. اتأكد من النت والمساحة الفاضية، وجرّب تاني.</string>
+    <string name="offline">مانفعش. الشاشة مفيهاش نت؟ حدّث من الموبايل، تحت.</string>
     <string name="allow_installs">اسمح لـ Speed Limit بتثبيت التطبيقات، وارجع هنا</string>
     <string name="allow_installs_path">اسمح بيها من Settings → Apps → Special access → Install unknown apps</string>
     <string name="accessibility_path">افتح Settings → Accessibility → Speed Limit over CarPlay</string>
@@ -110,4 +110,18 @@
     <string name="only_maps">تظهر فوق خرايط جوجل بس</string>
     <string name="only_maps_detail">تختفي أول ما تفتح تطبيق تاني في الكاربلاي</string>
     <string name="close">إقفل</string>
+    <string name="clock_wrong">تاريخ الشاشة غلط، فمش عارفة تتصل. ظبط التاريخ، أو حدّث من الموبايل.</string>
+    <string name="phone">حدّث من الموبايل</string>
+    <string name="phone_detail">الشاشة مفيهاش نت؟ الموبايل ينزّل التحديث ويبعته لها.</string>
+    <string name="phone_code">اعرض الكود</string>
+    <string name="phone_steps">1. خلّي الموبايل على واي فاي الشاشة، زي الكاربلاي.\n2. وجّه الكاميرا على الكود وافتح الصفحة.\n3. استنى لحد ما الاتنين يخلصوا. لو فيه نسخة جديدة، هتسألك هنا تثبّتها.</string>
+    <string name="phone_title">حدّث العربية</string>
+    <string name="phone_checking">بيفحص…</string>
+    <string name="phone_downloading">بينزّل على الموبايل…</string>
+    <string name="phone_sending">بيبعت للعربية…</string>
+    <string name="phone_failed">مانفعش. اتأكد من نت الموبايل، وإن الكود لسه على شاشة العربية.</string>
+    <string name="phone_retry">جرّب تاني</string>
+    <string name="phone_newest">أحدث حاجة</string>
+    <string name="phone_roads_done">اتحدّثت</string>
+    <string name="phone_app_done">اتبعتت. دوس Install على شاشة العربية.</string>
 </resources>

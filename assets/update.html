@@ -1,0 +1,76 @@
+<!DOCTYPE html>
+<html>
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Speed Limit</title>
+<style>
+  body { margin: 0; padding: 32px 20px; background: #0e1218; color: #f0f3f7; font: 18px/1.5 -apple-system, system-ui, sans-serif; }
+  h1 { font-size: 26px; margin: 0 0 20px; }
+  section { background: #191e26; border-radius: 20px; padding: 16px 20px; margin-bottom: 12px; }
+  h2 { font-size: 18px; margin: 0; }
+  p { margin: 4px 0 0; color: #a0aab8; }
+  .done p { color: #4ac97e; }
+  .failed p { color: #ffb042; }
+  button { width: 100%; min-height: 56px; border: 0; border-radius: 16px; background: #2962d6; color: #fff; font: inherit; font-weight: 600; }
+</style>
+</head>
+<body>
+<h1 id="title"></h1>
+<section id="roads"><h2></h2><p role="status"></p></section>
+<section id="app"><h2></h2><p role="status"></p></section>
+<button id="retry" hidden></button>
+<script>
+// Served by UpdateServer.java, which fills in what the head unit has now.
+const unit = /*HEAD_UNIT*/{};
+const text = unit.texts;
+// A branch, because GitHub does not let a web page read the files of a release.
+const FILES = "https://raw.githubusercontent.com/AhmedShalby67/speed-limit-uae/latest/";
+
+document.documentElement.lang = unit.language;
+document.documentElement.dir = unit.language === "ar" ? "rtl" : "ltr";
+document.getElementById("title").textContent = text.phone_title;
+document.querySelector("#roads h2").textContent = text.roads;
+document.querySelector("#app h2").textContent = text.app;
+const retry = document.getElementById("retry");
+retry.textContent = text.phone_retry;
+retry.onclick = run;
+
+function say(part, words, state = "") {
+  document.getElementById(part).className = state;
+  document.querySelector("#" + part + " p").textContent = words;
+}
+
+async function get(file) {
+  const answer = await fetch(FILES + file, { cache: "no-store" });
+  if (!answer.ok) throw new Error(file + ": " + answer.status);
+  return answer;
+}
+
+async function update(part, infoFile, isNewer, dataFile, done) {
+  try {
+    say(part, text.phone_checking);
+    const info = await (await get(infoFile)).json();
+    if (!isNewer(info)) return say(part, text.phone_newest, "done");
+    say(part, text.phone_downloading);
+    const data = await (await get(dataFile(info))).blob();
+    say(part, text.phone_sending);
+    const answer = await fetch(location.pathname + "/" + part, { method: "POST", body: new Blob([JSON.stringify(info), "\n", data]) });
+    if (!answer.ok) throw new Error("head unit: " + answer.status);
+    say(part, done, "done");
+  } catch (error) {
+    console.error(error);
+    say(part, text.phone_failed, "failed");
+    retry.hidden = false;
+  }
+}
+
+async function run() {
+  retry.hidden = true;
+  await update("roads", "roads.json", info => info.version > unit.roads, () => "roads.bin.gz", text.phone_roads_done);
+  await update("app", "app.json", info => info.versionCode > unit.app, info => info.file, text.phone_app_done);
+}
+run();
+</script>
+</body>
+</html>

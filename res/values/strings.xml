@@ -67,11 +67,11 @@
     <string name="check">Check</string>
     <string name="install">Install</string>
     <string name="auto_update">Update automatically</string>
-    <string name="auto_update_detail">Speed limits every 2 weeks, and new versions of the app, when the screen has internet</string>
+    <string name="auto_update_detail">Checks for new limits and versions every day the screen has internet</string>
     <string name="updating">Updating…</string>
     <string name="checking">Checking…</string>
     <string name="downloading">Downloading…</string>
-    <string name="offline">That did not work. Check the internet and the free space, then try again.</string>
+    <string name="offline">That did not work. No internet here? Update from your phone, below.</string>
     <string name="allow_installs">Allow Speed Limit to install apps, then come back</string>
     <string name="allow_installs_path">Allow it in Settings → Apps → Special access → Install unknown apps</string>
     <string name="accessibility_path">Open Settings → Accessibility → Speed Limit over CarPlay</string>
@@ -112,4 +112,18 @@
     <string name="only_maps">Only over Google Maps</string>
     <string name="only_maps_detail">Hides at once when CarPlay shows another app</string>
     <string name="close">Close</string>
+    <string name="clock_wrong">The date of this head unit is wrong, so it cannot connect. Fix the date, or update from your phone.</string>
+    <string name="phone">Update from your phone</string>
+    <string name="phone_detail">No internet on this screen? Your phone downloads the update and hands it over.</string>
+    <string name="phone_code">Show code</string>
+    <string name="phone_steps">1. Keep the phone on the Wi-Fi of this head unit, as with CarPlay.\n2. Point the camera at the code and open the page.\n3. Wait until both are done. A new version asks here to install.</string>
+    <string name="phone_title">Update the car</string>
+    <string name="phone_checking">Checking…</string>
+    <string name="phone_downloading">Downloading to the phone…</string>
+    <string name="phone_sending">Sending to the car…</string>
+    <string name="phone_failed">That did not work. Check the mobile data and that the code is still on the car screen.</string>
+    <string name="phone_retry">Try again</string>
+    <string name="phone_newest">Already the newest</string>
+    <string name="phone_roads_done">Updated</string>
+    <string name="phone_app_done">Sent. Tap Install on the car screen.</string>
 </resources>

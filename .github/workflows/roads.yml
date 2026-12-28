@@ -2,7 +2,7 @@
 name: Speed limits
 on:
   schedule:
-    - cron: "17 2 1,15 * *"
+    - cron: "17 2 * * *" # builds only when tools/is_due.py says so
   workflow_dispatch:
   push:
     branches: [main]
@@ -12,7 +12,17 @@ permissions:
 concurrency:
   group: roads
 jobs:
+  due:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs: { build: "${{ steps.due.outputs.build }}" }
+    steps:
+      - uses: actions/checkout@v5
+      - id: due
+        run: due=$(python3 tools/is_due.py) && echo "build=$due" >> "$GITHUB_OUTPUT"
   roads:
+    needs: due
+    if: github.event_name != 'schedule' || needs.due.outputs.build == 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 30
     steps:

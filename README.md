@@ -10,7 +10,8 @@ Shows the speed limit of the road you are on, over wireless CarPlay on an Androi
 - It works without internet. The limits of the whole UAE are on the head unit.
 - When CarPlay shows a small map beside the music, the sign moves onto the small map. When it shows another app, the sign hides at once.
 - A dash means that the limit of this road is not on the map.
-- New speed limits arrive every two weeks, and new versions of the app install from its own settings.
+- New speed limits and new versions of the app install from its own settings. On a head unit without internet, your phone
+  downloads them and hands them over: **Updates → Show code**.
 
 Limits come from a map and can be missing or out of date. **The road sign always wins.**
 
@@ -31,11 +32,12 @@ Your position never leaves the head unit. The app goes online only to this repos
 The log says when the sign came and went, and why. **Record my drives**, off until you turn it on, adds where you drove, so
 think before posting one in an issue. The log stays on the head unit until you send it: **Send to phone or Mac** shows a QR
 code and, only while that is open, serves the log to devices on the same Wi-Fi that know its random address.
+**Update from your phone** works the same way, and serves no log.
 The accessibility service learns which screen is open, not what is on it (`canRetrieveWindowContent` is off).
 
 ## Speed limits
 
-[A workflow](.github/workflows/roads.yml) builds them on the 1st and 15th of each month from
+[A workflow](.github/workflows/roads.yml) builds them every week, and on the day a correction starts or ends, from
 [OpenStreetMap](https://www.openstreetmap.org/copyright), plus [corrections](data/corrections.json) for officially
 announced changes that are not on the map yet. A correction needs an official or press source, or a driver's report, and stops by itself once
 the map is updated. Wrong limit? [Open an issue](../../issues) with the road and what its sign says.

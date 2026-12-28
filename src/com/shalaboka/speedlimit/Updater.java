@@ -33,7 +33,7 @@ final class Updater {
     private static final String TAG = "SpeedLimit";
     private static final String RELEASES = "https://github.com/AhmedShalby67/speed-limit-uae/releases/";
     private static final String KEY_ROADS_CHECKED = "roadsChecked", KEY_APP_CHECKED = "appChecked", KEY_APP_LATEST = "appLatest";
-    private static final long ROADS_EVERY_MS = TimeUnit.DAYS.toMillis(14), APP_EVERY_MS = TimeUnit.DAYS.toMillis(1);
+    private static final long CHECK_EVERY_MS = TimeUnit.DAYS.toMillis(1);
     private static final int TIMEOUT_MS = 20_000;
     private static final int MAX_JSON = 64 * 1024;
     private static final long MAX_FILE = 100L * 1024 * 1024;
@@ -61,33 +61,37 @@ final class Updater {
     }
 
     boolean roadsDue() {
-        return due(KEY_ROADS_CHECKED, ROADS_EVERY_MS);
+        return due(KEY_ROADS_CHECKED);
     }
 
     boolean appDue() {
-        return due(KEY_APP_CHECKED, APP_EVERY_MS);
+        return due(KEY_APP_CHECKED);
     }
 
-    private boolean due(String key, long every) {
+    private boolean due(String key) {
         long since = System.currentTimeMillis() - prefs.getLong(key, 0);
         // A head unit without a battery clock can jump back in time: a negative age counts as due.
-        return prefs.getBoolean(KEY_AUTO, true) && (since < 0 || since >= every);
+        return prefs.getBoolean(KEY_AUTO, true) && (since < 0 || since >= CHECK_EVERY_MS);
     }
 
     /** Downloads newer speed limits. Returns false when the installed ones are already the newest. */
     boolean updateRoads() throws IOException {
+        return takeRoads(json(RELEASES + "download/roads/roads.json"), null);
+    }
+
+    /** Puts newer speed limits in place, from {@code data} or else from GitHub. Returns false when they are not newer. */
+    boolean takeRoads(JSONObject latest, InputStream data) throws IOException {
         synchronized (Updater.class) { // the service and the settings screen each have their own Updater
-            return updateRoadsAlone();
+            return takeRoadsAlone(latest, data);
         }
     }
 
-    private boolean updateRoadsAlone() throws IOException {
-        JSONObject latest = json(RELEASES + "download/roads/roads.json");
+    private boolean takeRoadsAlone(JSONObject latest, InputStream data) throws IOException {
         try {
             boolean newer = latest.getString("version").compareTo(RoadFile.version(context)) > 0;
             if (newer) {
                 File packed = new File(context.getCacheDir(), "roads.bin.gz");
-                download(RELEASES + "download/roads/roads.bin.gz", packed, latest.getString("sha256"));
+                fetch(data, RELEASES + "download/roads/roads.bin.gz", packed, latest.getString("sha256"));
                 try (InputStream in = new GZIPInputStream(new FileInputStream(packed))) {
                     RoadFile.install(context, in, latest);
                 } finally {
@@ -130,13 +134,20 @@ final class Updater {
     /** Downloads the version and hands it to Android, which asks the driver and refuses another signer. */
     void installApp(AppUpdate update) throws IOException {
         synchronized (Updater.class) {
-            installAppAlone(update);
+            installAppAlone(update, null);
         }
     }
 
-    private void installAppAlone(AppUpdate update) throws IOException {
+    /** The same for a version that a phone sent. */
+    void takeApp(JSONObject latest, InputStream data) throws IOException, JSONException {
+        synchronized (Updater.class) {
+            installAppAlone(new AppUpdate(latest), data);
+        }
+    }
+
+    private void installAppAlone(AppUpdate update, InputStream data) throws IOException {
         File apk = new File(context.getCacheDir(), "update.apk");
-        download(RELEASES + "download/v" + update.name + "/" + update.file, apk, update.sha256);
+        fetch(data, RELEASES + "download/v" + update.name + "/" + update.file, apk, update.sha256);
         PackageInstaller installer = context.getPackageManager().getPackageInstaller();
         PackageInstaller.SessionParams params =
                 new PackageInstaller.SessionParams(PackageInstaller.SessionParams.MODE_FULL_INSTALL);
@@ -181,11 +192,23 @@ final class Updater {
         }
     }
 
-    private static void download(String url, File target, String sha256) throws IOException {
+    private static void fetch(InputStream data, String url, File target, String sha256) throws IOException {
+        if (data != null) {
+            store(data, target, sha256);
+            return;
+        }
         HttpURLConnection connection = open(url);
         try {
+            store(connection.getInputStream(), target, sha256);
+        } finally {
+            connection.disconnect();
+        }
+    }
+
+    private static void store(InputStream data, File target, String sha256) throws IOException {
+        try {
             MessageDigest digest = MessageDigest.getInstance("SHA-256");
-            try (InputStream in = new DigestInputStream(connection.getInputStream(), digest);
+            try (InputStream in = new DigestInputStream(data, digest);
                  OutputStream out = new FileOutputStream(target)) {
                 copy(in, out, MAX_FILE);
             }
@@ -193,12 +216,10 @@ final class Updater {
             for (byte b : digest.digest()) hex.append(String.format("%02x", b));
             if (!hex.toString().equalsIgnoreCase(sha256)) {
                 delete(target);
-                throw new IOException("checksum does not match: " + url);
+                throw new IOException("checksum does not match: " + target.getName());
             }
         } catch (NoSuchAlgorithmException impossible) {
             throw new IllegalStateException(impossible);
-        } finally {
-            connection.disconnect();
         }
     }
 
