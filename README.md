@@ -10,6 +10,8 @@ Shows the speed limit of the road you are on, over wireless CarPlay on an Androi
 - It works without internet. The limits of the whole UAE are on the head unit.
 - When CarPlay shows a small map beside the music, the sign moves onto the small map. When it shows another app, the sign hides at once.
 - A dash means that the limit of this road is not on the map.
+- Wrong or missing limit? Hold the sign and choose the right one. The street keeps it, also after an update of the map,
+  until the map itself gets a new limit there. This stays on your head unit.
 - New speed limits and new versions of the app install from its own settings. On a head unit without internet, your phone
   downloads them and hands them over: **Updates → Show code**.
 
@@ -41,7 +43,7 @@ The accessibility service learns which screen is open, not what is on it (`canRe
 [OpenStreetMap](https://www.openstreetmap.org/copyright), plus [corrections](data/corrections.json) for officially
 announced changes that are not on the map yet. A correction needs an official or press source, or a driver's report, and stops by itself once
 the map is updated. Wrong limit? [Open an issue](../../issues) with the road and what its sign says.
-`tools/read_log.py` explains a log: what the sign did, each road, the limit shown, and the places marked by tapping the sign.
+`tools/read_log.py` explains a log: what the sign did, each road, the limit shown, and the limits corrected on the way.
 
 ## Build
 

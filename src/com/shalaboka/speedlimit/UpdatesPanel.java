@@ -6,6 +6,7 @@ import android.content.SharedPreferences;
 import android.content.pm.PackageManager;
 import android.net.Uri;
 import android.provider.Settings;
+import android.view.View;
 import android.widget.LinearLayout;
 import android.widget.TextView;
 
@@ -19,18 +20,29 @@ final class UpdatesPanel {
     private final Updater updater;
     private final TextView roadsText;
     private final TextView roadsButton;
+    private final TextView fixesText;
+    private final View fixesRow;
     private final TextView appText;
     private final TextView appButton;
+    private final SharedPreferences prefs;
     private Updater.AppUpdate found;
 
     UpdatesPanel(MainActivity screen, Ui ui, SharedPreferences prefs, LinearLayout panel) {
         this.screen = screen;
         this.ui = ui;
+        this.prefs = prefs;
         updater = new Updater(screen);
         LinearLayout card = ui.card(panel);
         roadsText = ui.text("", 14, Ui.MUTED);
         roadsButton = ui.button(screen.getString(R.string.update), false, tapped -> updateRoads());
         row(card, R.string.roads, roadsText, roadsButton);
+        fixesText = ui.text("", 14, Ui.MUTED);
+        fixesRow = row(card, R.string.fixes, fixesText, ui.button(screen.getString(R.string.delete), false,
+                tapped -> screen.confirm(R.string.fixes_delete_title, R.string.delete, () -> {
+                    MyLimits.clear(prefs);
+                    if (SpeedService.get() != null) SpeedService.get().loadRoads();
+                    refresh();
+                })));
         appText = ui.text("", 14, Ui.MUTED);
         appButton = ui.button("", false, tapped -> { if (found == null) checkApp(true); else installApp(); });
         row(card, R.string.app, appText, appButton);
@@ -48,6 +60,9 @@ final class UpdatesPanel {
 
     /** The service also updates and checks, while this screen is away. */
     void refresh() {
+        int fixes = MyLimits.count(prefs);
+        fixesText.setText(screen.getString(R.string.fixes_detail, String.valueOf(fixes)));
+        fixesRow.setVisibility(fixes > 0 ? View.VISIBLE : View.GONE);
         if (roadsButton.isEnabled()) roadsText.setText(screen.getString(R.string.roads_of, screen.mapDate()));
         if (!appButton.isEnabled()) return;
         found = updater.knownApp();
@@ -58,12 +73,13 @@ final class UpdatesPanel {
         return found != null;
     }
 
-    private void row(LinearLayout card, int name, TextView detail, TextView button) {
+    private View row(LinearLayout card, int name, TextView detail, TextView button) {
         LinearLayout row = ui.row();
         ui.words(row, screen.getString(name), detail);
         row.addView(button);
         row.setMinimumHeight(ui.dp(64));
         card.addView(row, ui.below(0));
+        return row;
     }
 
     private void updateRoads() {

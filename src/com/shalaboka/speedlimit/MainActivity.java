@@ -279,7 +279,7 @@ public final class MainActivity extends Activity {
         return ui.choice(tile, () -> {
             boolean showsSpeed = style != SignView.LIMIT_ONLY;
             SharedPreferences.Editor edit = prefs().edit().putBoolean(Placement.KEY_SHOW_SPEED, showsSpeed);
-            if (showsSpeed) edit.putInt(Placement.KEY_STYLE, style); // kept, so a long press on the sign returns to it
+            if (showsSpeed) edit.putInt(Placement.KEY_STYLE, style);
             edit.apply();
             changed();
         });
@@ -339,7 +339,6 @@ public final class MainActivity extends Activity {
         boolean isSeen = service != null && service.splitNow() != null;
         splitState.setText(isSeen ? R.string.follow_works : R.string.follow_unseen);
         splitState.setTextColor(isSeen ? Ui.GOOD : Ui.MUTED);
-        // A long press on the sign changes the shape too.
         int style = Placement.style(prefs()), margin = Placement.margin(prefs());
         for (int i = 0; i < shapes.length; i++) ui.select(shapes[i], SHAPES[i] == style);
         for (int i = 0; i < margins.length; i++) {

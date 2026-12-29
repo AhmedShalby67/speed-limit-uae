@@ -33,10 +33,18 @@ jobs:
         with: { distribution: temurin, java-version: "17" }
       - name: Download the map
         run: |
-          get() { curl -fsSL --connect-timeout 20 --retry 8 --retry-delay 15 --retry-all-errors "$@"; }
-          final=$(get -I -o /dev/null -w '%{url_effective}' https://download.geofabrik.de/asia/gcc-states-latest.osm.pbf)
-          get -o map.osm.pbf "$final"
-          test "$(get "$final.md5" | cut -d' ' -f1)" = "$(md5sum map.osm.pbf | cut -d' ' -f1)"
+          get() { curl -fsSL --connect-timeout 20 --retry 3 --retry-delay 15 --retry-all-errors "$@"; }
+          whole() { # FILE URL: with the checksum the server publishes
+            get -o "$1" "$2" && test "$(get "$2.md5" | cut -d' ' -f1)" = "$(md5sum "$1" | cut -d' ' -f1)"
+          }
+          if final=$(get -I -o /dev/null -w '%{url_effective}' https://download.geofabrik.de/asia/gcc-states-latest.osm.pbf) \
+              && whole map.osm.pbf "$final"; then exit 0; fi
+          echo "::warning::Geofabrik does not answer; using OpenStreetMap France"
+          for country in united_arab_emirates oman saudi_arabia qatar; do
+            whole "$country.osm.pbf" "https://download.openstreetmap.fr/extracts/asia/$country.osm.pbf"
+          done
+          sudo apt-get install -qy osmium-tool >/dev/null
+          osmium merge --overwrite -o map.osm.pbf {united_arab_emirates,oman,saudi_arabia,qatar}.osm.pbf
       - run: pip install osmium==4.*
       - run: python tools/build_roads.py map.osm.pbf out
       - name: Test on simulated drives

@@ -38,7 +38,7 @@
     <string name="alert_detail">العلامة تحمر وتنبض مرة واحدة</string>
     <string name="margin">تحمر بعد الحد بـ</string>
     <string name="margin_unit">كم/س زيادة</string>
-    <string name="touch_help">فوق الكاربلاي: المس العلامة تختفي، والمس النقطة ترجع، واضغط مطوّل تضيف سرعتك أو تشيلها.</string>
+    <string name="touch_help">فوق الكاربلاي: اضغط مطوّل على العلامة تصلّح الحد الغلط. المسها تختفي، والمس النقطة ترجع.</string>
     <string name="full_map">شاشة كاملة</string>
     <string name="split_screen">شاشة مقسومة</string>
     <string name="drag_help">اسحب العلامة على الصورة. كل شاشة ليها مكانها.</string>
@@ -77,7 +77,7 @@
     <string name="about">السرعات جاية من خريطة، وممكن تبقى ناقصة أو قديمة. علامة الطريق دايمًا هي الصح.</string>
     <string name="log_on">سجّل مشاويري</string>
     <string name="log_on_detail">بيضيف الأماكن والسرعات للسجل، عشان نلاقي الطرق اللي حدّها غلط.</string>
-    <string name="log_help">الحد غلط؟ المس العلامة مرتين هناك: تختفي وترجع، والمكان يتعلّم.</string>
+    <string name="log_help">الحد غلط؟ اضغط مطوّل على العلامة هناك واختار الصح.</string>
     <string name="log_share">احفظ نسخة</string>
     <string name="log_share_title">ابعت السجل</string>
     <string name="log_saving">بيتحفظ…</string>
@@ -124,4 +124,10 @@
     <string name="phone_newest">أحدث حاجة</string>
     <string name="phone_roads_done">اتحدّثت</string>
     <string name="phone_app_done">اتبعتت. دوس Install على شاشة العربية.</string>
+    <string name="fix_title">الحد الصح هنا كام؟</string>
+    <string name="fix_saved">اتحفظت: %s للشارع ده</string>
+    <string name="fix_no_road">الطريق ده مش على الخريطة، أو العربية لسه ماتحركتش</string>
+    <string name="fixes">حدود صلّحتها</string>
+    <string name="fixes_detail">%s لحد دلوقتي، وبتفضل بعد أي تحديث</string>
+    <string name="fixes_delete_title">تمسح كل الحدود اللي صلّحتها؟</string>
 </resources>

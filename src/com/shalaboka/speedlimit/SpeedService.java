@@ -32,6 +32,7 @@ import android.view.MotionEvent;
 import android.view.View;
 import android.view.WindowManager;
 import android.view.accessibility.AccessibilityEvent;
+import android.widget.Toast;
 
 import java.io.IOException;
 
@@ -70,6 +71,9 @@ public final class SpeedService extends AccessibilityService implements Location
 
     private final Handler main = new Handler(Looper.getMainLooper());
     private SignView sign;
+    private LimitPicker picker;
+    /** Where the shown limit was last looked up; a standing car has no heading to look with. */
+    private Location lastOnRoad;
     private final Runnable showOrHide = this::showOrHide;
     private final Runnable endPreview = this::endPreview;
     private volatile RoadLimits roads;
@@ -123,6 +127,7 @@ public final class SpeedService extends AccessibilityService implements Location
         if (instance == this) instance = null;
         main.removeCallbacksAndMessages(null);
         getSystemService(LocationManager.class).removeUpdates(this);
+        if (picker != null) picker.close();
         if (sign != null) {
             unregisterReceiver(layoutReceiver);
             getSystemService(ConnectivityManager.class).unregisterNetworkCallback(online);
@@ -178,6 +183,7 @@ public final class SpeedService extends AccessibilityService implements Location
         if (kmh >= MOVING_KMH) {
             lastMoving = now;
             if (roads != null && fix.hasBearing()) {
+                lastOnRoad = fix;
                 settleLimit(roads.find(fix.getLatitude(), fix.getLongitude(), fix.getBearing(), kmh, shownLimit));
             }
             log.drive(fix, shownLimit);
@@ -195,6 +201,7 @@ public final class SpeedService extends AccessibilityService implements Location
         long lost = Placement.showsSpeed(prefs()) ? SPEED_LOST_MS : LIMIT_LOST_MS;
         String reason = hiddenBecause(now, lost);
         sign.setVisibility(reason == null && sign.hasContent() ? View.VISIBLE : View.GONE);
+        if (reason != null && picker != null) picker.close();
         String as = reason == null ? "show" : "hide " + reason;
         if (!as.equals(shownAs)) log.event(as);
         shownAs = as;
@@ -222,7 +229,9 @@ public final class SpeedService extends AccessibilityService implements Location
     void loadRoads() {
         new Thread(() -> {
             try {
-                roads = RoadFile.load(this);
+                RoadLimits loaded = RoadFile.load(this);
+                MyLimits.putOver(loaded, prefs());
+                roads = loaded;
                 roadsFailed = false;
             } catch (IOException | RuntimeException error) {
                 roadsFailed = true;
@@ -315,7 +324,7 @@ public final class SpeedService extends AccessibilityService implements Location
         showOrHide();
     }
 
-    /** A tap hides or brings back the sign, a long press adds or removes the speed; a preview is dragged instead. */
+    /** A tap hides or brings back the sign, a long press corrects the limit; a preview is dragged instead. */
     private boolean touch(View view, MotionEvent event) {
         if (SystemClock.elapsedRealtime() < previewUntil) return drag(view, event);
         if (event.getAction() == MotionEvent.ACTION_DOWN) {
@@ -325,8 +334,7 @@ public final class SpeedService extends AccessibilityService implements Location
                 event.getRawY() - grabY) < view.getWidth() / 2f) {
             boolean minimized = prefs().getBoolean(Placement.KEY_MINIMIZED, false);
             if (!minimized && event.getEventTime() - event.getDownTime() >= LONG_PRESS_MS) {
-                prefs().edit().putBoolean(Placement.KEY_SHOW_SPEED, !Placement.showsSpeed(prefs())).apply();
-                refresh();
+                askLimit();
             } else {
                 log.tap(shownLimit);
                 prefs().edit().putBoolean(Placement.KEY_MINIMIZED, !minimized).apply();
@@ -335,6 +343,34 @@ public final class SpeedService extends AccessibilityService implements Location
             showOrHide();
         }
         return true;
+    }
+
+    /** Asks for the real limit of the street the car was on at the press, however long the answer takes. */
+    private void askLimit() {
+        if (picker != null) picker.close();
+        RoadLimits map = roads;
+        Location at = lastOnRoad;
+        RoadLimits.Fix here = map == null || at == null ? null : map.fix(at.getLatitude(), at.getLongitude(),
+                at.getBearing(), at.getSpeed() * 3.6f, shownLimit, shownLimit);
+        if (here == null) say(R.string.fix_no_road);
+        else picker = new LimitPicker(Language.wrap(this), getSystemService(WindowManager.class), shownLimit, limit -> correct(here, limit));
+    }
+
+    private void correct(RoadLimits.Fix here, int limit) {
+        RoadLimits.Fix mine = new RoadLimits.Fix(here.lat, here.lon, here.heading, here.was, limit);
+        if (!roads.correct(mine)) { // a new map arrived while the question was open
+            say(R.string.fix_no_road);
+            return;
+        }
+        MyLimits.add(prefs(), mine);
+        log.event("fix " + mine.was + " " + limit);
+        shownLimit = candidate = limit;
+        sign.set(speedNow, shownLimit);
+        Toast.makeText(this, Language.wrap(this).getString(R.string.fix_saved, String.valueOf(limit)), Toast.LENGTH_SHORT).show();
+    }
+
+    private void say(int message) {
+        Toast.makeText(this, Language.wrap(this).getString(message), Toast.LENGTH_LONG).show();
     }
 
     private boolean drag(View view, MotionEvent event) {

@@ -40,7 +40,7 @@
     <string name="alert_detail">The sign turns red and pulses once</string>
     <string name="margin">Turn red after</string>
     <string name="margin_unit">km/h over the limit</string>
-    <string name="touch_help">Over CarPlay: tap the sign to hide it, tap the dot to bring it back, and hold it to add or remove your speed.</string>
+    <string name="touch_help">Over CarPlay: hold the sign to correct a wrong limit. Tap it to hide it, and tap the dot to bring it back.</string>
     <string name="full_map">Full map</string>
     <string name="split_screen">Split screen</string>
     <string name="drag_help">Drag the sign on the picture. Each layout keeps its own place.</string>
@@ -79,7 +79,7 @@
     <string name="about">Limits come from a map and can be missing or out of date. The road sign always wins.</string>
     <string name="log_on">Record my drives</string>
     <string name="log_on_detail">Adds the places and limits to the log, to find roads with a wrong limit.</string>
-    <string name="log_help">Wrong limit? Tap the sign twice there: it hides, comes back, and the place is marked.</string>
+    <string name="log_help">Wrong limit? Hold the sign there and choose the right one.</string>
     <string name="log_share">Save a copy</string>
     <string name="log_share_title">Share the drive log</string>
     <string name="log_saving">Saving…</string>
@@ -126,4 +126,10 @@
     <string name="phone_newest">Already the newest</string>
     <string name="phone_roads_done">Updated</string>
     <string name="phone_app_done">Sent. Tap Install on the car screen.</string>
+    <string name="fix_title">What is the limit here?</string>
+    <string name="fix_saved">Saved: %s on this street</string>
+    <string name="fix_no_road">This road is not on the map, or the car has not moved yet</string>
+    <string name="fixes">Limits you corrected</string>
+    <string name="fixes_detail">%s so far. They stay after every update.</string>
+    <string name="fixes_delete_title">Delete all the limits you corrected?</string>
 </resources>
