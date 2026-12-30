@@ -1,9 +1,9 @@
 {
-  "version": "202612290640",
-  "date": "2026-12-28",
-  "sha256": "9efc32e5f34b75b86e1f5b9ff1524984229726974a2030d3b46c549f415282b8",
-  "segments": 1442671,
-  "kmWithLimit": 24487,
+  "version": "202612300531",
+  "date": "2026-12-29",
+  "sha256": "b5a589bde4fad1ef1fd8086538eb322815fe70ed2fae5eddbd346ee6f249f48d",
+  "segments": 1443178,
+  "kmWithLimit": 24494,
   "corrections": {
     "dubai-asayel": 18.5,
     "dubai-mustaqbal": 6.9,
