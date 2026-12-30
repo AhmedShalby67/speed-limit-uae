@@ -30,7 +30,8 @@ another app), `maps` (Google Maps is on screen) and `front` (false when the CarP
 
 ## Privacy
 
-Your position never leaves the head unit. The app goes online only to this repository, for new limits and versions.
+Your position never leaves the head unit. A home screen app called `com.shalaboka.carhome`, if installed, is told the
+limit and the length of the trip, not the position. The app goes online only to this repository, for new limits and versions.
 The log says when the sign came and went, and why. **Record my drives**, off until you turn it on, adds where you drove, so
 think before posting one in an issue. The log stays on the head unit until you send it: **Send to phone or Mac** shows a QR
 code and, only while that is open, serves the log to devices on the same Wi-Fi that know its random address.

@@ -116,7 +116,7 @@
     <string name="phone">Update from your phone</string>
     <string name="phone_detail">No internet on this screen? Your phone downloads the update and hands it over.</string>
     <string name="phone_code">Show code</string>
-    <string name="phone_steps">1. Keep the phone on the Wi-Fi of this head unit, as with CarPlay.\n2. Point the camera at the code and open the page.\n3. Wait until both are done. A new version asks here to install.</string>
+    <string name="phone_steps">1. Join the phone to the Wi-Fi of this head unit, or the head unit to the hotspot of the phone.\n2. Point the camera at the code and open the page.\n3. Wait until both are done. A new version asks here to install.</string>
     <string name="phone_title">Update the car</string>
     <string name="phone_checking">Checking…</string>
     <string name="phone_downloading">Downloading to the phone…</string>

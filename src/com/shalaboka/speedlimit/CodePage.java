@@ -20,7 +20,7 @@ final class CodePage {
         String address = server.address();
         if (address == null) {
             server.close();
-            screen.toast(R.string.log_no_network);
+            screen.toast((screen.getString(R.string.log_no_network) + "\n" + LocalAddress.seen()).trim());
             return;
         }
         server.start();

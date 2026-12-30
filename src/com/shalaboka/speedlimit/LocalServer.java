@@ -7,15 +7,11 @@ import java.io.EOFException;
 import java.io.IOException;
 import java.io.InputStream;
 import java.io.OutputStream;
-import java.net.Inet4Address;
-import java.net.InetAddress;
-import java.net.NetworkInterface;
 import java.net.ServerSocket;
 import java.net.Socket;
 import java.net.SocketException;
 import java.nio.charset.StandardCharsets;
 import java.security.SecureRandom;
-import java.util.Collections;
 import java.util.Locale;
 
 /**
@@ -52,17 +48,8 @@ abstract class LocalServer implements AutoCloseable {
 
     /** Null without a Wi-Fi network or hotspot. */
     final String address() throws SocketException {
-        String best = null;
-        for (NetworkInterface network : Collections.list(NetworkInterface.getNetworkInterfaces())) {
-            if (!network.isUp() || network.isLoopback() || network.isPointToPoint()) continue;
-            for (InetAddress address : Collections.list(network.getInetAddresses())) {
-                if (!(address instanceof Inet4Address) || !address.isSiteLocalAddress()) continue;
-                // The phone is on the head unit's own hotspot, so that one goes first when there are more.
-                boolean isHotspot = network.getName().contains("ap") || address.getHostAddress().startsWith("192.168.43.");
-                if (best == null || isHotspot) best = address.getHostAddress();
-            }
-        }
-        return best == null ? null : "http://" + best + ":" + socket.getLocalPort() + "/" + word;
+        String host = LocalAddress.find();
+        return host == null ? null : "http://" + host + ":" + socket.getLocalPort() + "/" + word;
     }
 
     @Override

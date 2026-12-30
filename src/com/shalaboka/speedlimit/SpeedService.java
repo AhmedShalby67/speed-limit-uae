@@ -54,6 +54,8 @@ public final class SpeedService extends AccessibilityService implements Location
      * CarPlay screen closes) and "seen" (what it measured, for the log). Each is left out when unknown.
      */
     private static final String ACTION_LAYOUT = "com.shalaboka.speedlimit.LAYOUT";
+    /** Tells our own home screen app (CarHome) the limit and the trip with every position, never the position. */
+    private static final String ACTION_DRIVE = "com.shalaboka.speedlimit.DRIVE", HOME_PACKAGE = "com.shalaboka.carhome";
     private static final long LAYOUT_KNOWN_MS = 60_000;
     /** Without news for this long, the last word on the map no longer counts. */
     private static final long MAPS_KNOWN_MS = 15_000;
@@ -79,6 +81,8 @@ public final class SpeedService extends AccessibilityService implements Location
     private volatile RoadLimits roads;
     private volatile boolean roadsFailed;
     private DriveLog log;
+    private final Trip trip = new Trip();
+    private boolean isOver;
     // ponytail: assumed true until the first screen change, so a restart mid-drive still shows the sign.
     private boolean carPlayInFront = true;
     private String frontScreen = "";
@@ -188,10 +192,18 @@ public final class SpeedService extends AccessibilityService implements Location
             }
             log.drive(fix, shownLimit);
         }
+        trip.add(fix.getSpeed(), kmh >= MOVING_KMH, now);
+        tellHome();
         if (sign == null || now < previewUntil) return;
         sign.setNight(Sun.isDown(fix.getLatitude(), fix.getLongitude(), fix.getTime()));
         sign.set(speedNow, shownLimit);
         showOrHide();
+    }
+
+    private void tellHome() {
+        isOver = Alarm.isOver(isOver, speedNow, shownLimit, Placement.margin(prefs()));
+        sendBroadcast(new Intent(ACTION_DRIVE).setPackage(HOME_PACKAGE).putExtra("limit", shownLimit)
+                .putExtra("over", isOver).putExtra("metres", trip.metres()).putExtra("millis", trip.millis()));
     }
 
     /** The one place that decides whether the sign is on screen; the log keeps every change and its reason. */

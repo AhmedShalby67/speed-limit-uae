@@ -114,7 +114,7 @@
     <string name="phone">حدّث من الموبايل</string>
     <string name="phone_detail">الشاشة مفيهاش نت؟ الموبايل ينزّل التحديث ويبعته لها.</string>
     <string name="phone_code">اعرض الكود</string>
-    <string name="phone_steps">1. خلّي الموبايل على واي فاي الشاشة، زي الكاربلاي.\n2. وجّه الكاميرا على الكود وافتح الصفحة.\n3. استنى لحد ما الاتنين يخلصوا. لو فيه نسخة جديدة، هتسألك هنا تثبّتها.</string>
+    <string name="phone_steps">1. خلّي الموبايل على واي فاي الشاشة، أو الشاشة على هوتسبوت الموبايل.\n2. وجّه الكاميرا على الكود وافتح الصفحة.\n3. استنى لحد ما الاتنين يخلصوا. لو فيه نسخة جديدة، هتسألك هنا تثبّتها.</string>
     <string name="phone_title">حدّث العربية</string>
     <string name="phone_checking">بيفحص…</string>
     <string name="phone_downloading">بينزّل على الموبايل…</string>
