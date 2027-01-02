@@ -1,0 +1,22 @@
+{
+  "version": "202612300531",
+  "date": "2026-12-29",
+  "sha256": "b5a589bde4fad1ef1fd8086538eb322815fe70ed2fae5eddbd346ee6f249f48d",
+  "segments": 1443178,
+  "kmWithLimit": 24494,
+  "corrections": {
+    "dubai-asayel": 18.5,
+    "dubai-mustaqbal": 6.9,
+    "dubai-latifa": 7.4,
+    "dubai-rebat": 11.4,
+    "dubai-sabah": 2.4,
+    "abudhabi-e311": 4.8,
+    "abudhabi-sayh-al-qat": 6.9,
+    "abudhabi-e20": 24.3,
+    "abudhabi-e22": 0.1,
+    "fujairah-khorfakkan": 13.2,
+    "rak-e11": 19.5,
+    "federal-e84": 143.8,
+    "federal-e64": 41.8
+  }
+}
